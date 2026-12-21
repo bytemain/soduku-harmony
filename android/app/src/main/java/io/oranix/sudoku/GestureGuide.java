@@ -70,6 +70,8 @@ final class GestureGuide extends ScrollView {
                 "Select an empty cell, then tap a number. Swipe up to add a note, right to cross it out, or left to erase it.")
                 + "\n\n" + notes + t("填数后，同行、同列和同宫里相同的候选会自动消除。",
                 "Filling a cell clears that digit from notes in its row, column and box.")
+                + "\n\n" + t("长按空格并拖过其他格，轻点数字就能批量记候选。一次撤销可还原整组。",
+                "Hold an empty cell and drag across others. Tap a digit to mark the group. Undo reverts the whole group.")
                 + "\n\n" + feedback + t("可以一直试。点右上角的书签，随时回到之前的任一步。",
                 "Try as often as you like. Use the bookmark to revisit any step."), 14);
         details.setGravity(Gravity.START);

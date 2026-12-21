@@ -275,12 +275,27 @@ public final class Game {
 
     private void mark(int digit, int shift) {
         if (!editable() || digit < 1 || digit > size) return;
-        if (value(selected) != 0 && shift != NOTE_SHIFT) return;
         int[] next = board().clone();
+        next[selected] = marked(next[selected], digit, shift);
+        record(next);
+    }
+
+    private static int marked(int old, int digit, int shift) {
+        if ((old & 15) != 0 && shift != NOTE_SHIFT) return old;
         int bit = 1 << digit;
-        int old = next[selected];
-        next[selected] = old & ~(15 | (bit << NOTE_SHIFT) | (bit << CROSS_SHIFT));
-        if (shift != 0 && (old & (bit << shift)) == 0) next[selected] |= bit << shift;
+        int next = old & ~(15 | (bit << NOTE_SHIFT) | (bit << CROSS_SHIFT));
+        if (shift != 0 && (old & (bit << shift)) == 0) next |= bit << shift;
+        return next;
+    }
+
+    /** One gesture, one checkpoint. 0 clears a note, 1 pencils it in and 2 strikes it out. */
+    void markMany(boolean[] cells, int digit, int action) {
+        if (cells.length != cellCount || digit < 1 || digit > size || action < 0 || action > 2 || complete()) return;
+        int shift = action == 1 ? NOTE_SHIFT : action == 2 ? CROSS_SHIFT : 0;
+        int[] next = board().clone();
+        for (int i = 0; i < cellCount; i++) {
+            if (cells[i] && !given(i)) next[i] = marked(next[i], digit, shift);
+        }
         record(next);
     }
 

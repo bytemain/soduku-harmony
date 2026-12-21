@@ -44,7 +44,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     private ClockView timer;
     private TextView errors;
     private int tab;
-    private boolean english, dark, leftHand, coordinates, active, finished, validate, autoButton;
+    private boolean english, dark, leftHand, coordinates, active, finished, validate, autoButton, topTools;
     private final java.util.concurrent.ExecutorService imports = java.util.concurrent.Executors.newSingleThreadExecutor();
     private int paper, ink;
     private long clockStart, baseMillis;
@@ -111,6 +111,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         coordinates = prefs.getBoolean("coordinates", false);
         validate = prefs.getBoolean("validate", true);
         autoButton = prefs.getBoolean("autoButton", true);
+        topTools = prefs.getBoolean("topTools", false);
         paper = dark ? 0xff142723 : 0xfff8f7f1;
         ink = dark ? 0xfff4f3e8 : 0xff153e39;
         root.setBackgroundColor(paper);
@@ -146,7 +147,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
             @Override protected void onMeasure(int w, int h) {
                 int height = MeasureSpec.getSize(h) - dp(50);
                 PlayLayout layout = new PlayLayout(MeasureSpec.getSize(w), height,
-                        getResources().getDisplayMetrics().density, leftHand, coordinates, gridSize);
+                        getResources().getDisplayMetrics().density, leftHand, coordinates, gridSize, topTools);
                 // On tall phones, center the status row in the space left above the grid.
                 int extra = layout.split ? 0 : Math.max(0, layout.boardY - layout.gutter - dp(2));
                 if (MeasureSpec.getSize(w) >= dp(528)) {
@@ -448,6 +449,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     }
 
     private void leave() {
+        if (board != null && board.exitMultiSelect()) return;
         stopClock();
         game = null;
         render();
@@ -514,18 +516,20 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     }
 
     @Override public void settings() {
-        boolean[] values = { english, dark, leftHand, coordinates, validate, autoButton };
+        boolean[] values = { english, dark, leftHand, coordinates, validate, autoButton, topTools };
         String[] names = { "使用英文  /  English", t("深色纸面", "Dark paper"),
                 t("左手键盘", "Left-handed keypad"), t("行列坐标", "Row and column labels"),
                 t("校验答案（关闭后只提示冲突）", "Check answers (off checks conflicts only)"),
-                t("显示自动候选按钮", "Show Auto button") };
+                t("显示自动候选按钮", "Show Auto button"),
+                t("竖向双栏时工具放在数字上方", "Tools above keys in portrait split view") };
         show("settings", builder().setTitle(t("游戏偏好", "Preferences"))
                 .setMultiChoiceItems(names, values, (d, i, checked) -> values[i] = checked)
                 .setNegativeButton(t("取消", "Cancel"), null)
                 .setPositiveButton(t("完成", "Done"), (d, w) -> {
                     prefs.edit().putBoolean("english", values[0]).putBoolean("night", values[1])
                             .putBoolean("left", values[2]).putBoolean("coordinates", values[3])
-                            .putBoolean("validate", values[4]).putBoolean("autoButton", values[5]).apply();
+                            .putBoolean("validate", values[4]).putBoolean("autoButton", values[5])
+                            .putBoolean("topTools", values[6]).apply();
                     readPreferences();
                     render();
                 }));

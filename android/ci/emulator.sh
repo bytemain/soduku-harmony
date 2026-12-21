@@ -36,5 +36,6 @@ adb shell settings put system user_rotation 0
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 python3 ci/smoke.py

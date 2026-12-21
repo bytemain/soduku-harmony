@@ -8,6 +8,34 @@ import java.util.Base64;
 import static org.junit.Assert.*;
 
 public class GameTest {
+    @Test public void batchNotesAreOneUndoableActionAndNeverChangeGivens() {
+        for (int n : new int[]{4, 6, 9}) {
+            Game g = Game.create(0, n, 0);
+            boolean[] all = new boolean[n * n];
+            Arrays.fill(all, true);
+            g.markMany(all, 3, 1);
+            assertEquals(2, g.steps().size());
+            for (int i = 0; i < all.length; i++) {
+                assertEquals(g.given(i) ? g.answer(i) : 0, g.value(i));
+                assertEquals(g.given(i) ? 0 : 8, g.notes(i));
+            }
+            g.markMany(all, 3, 2);
+            g.markMany(all, 3, 0);
+            g.markMany(all, 3, 0);
+            assertEquals(4, g.steps().size());
+            g = Game.deserialize(g.serialize());
+            g.undo();
+            for (int i = 0; i < all.length; i++) {
+                assertEquals(g.given(i) ? 0 : 8, g.crossed(i));
+                assertEquals(0, g.notes(i));
+            }
+            g.undo();
+            for (int i = 0; i < all.length; i++) assertEquals(g.given(i) ? 0 : 8, g.notes(i));
+            g.undo();
+            assertEquals(0, g.currentId());
+        }
+    }
+
     @Test public void practiceFromSolvedLibraryGamePreservesOnlyItsChosenPath() {
         Game original = Game.library(0, 0);
         int cell = 0;
@@ -45,7 +73,7 @@ public class GameTest {
         trial.put(trial.answer(cell));
         assertEquals(before, original.serialize());
         assertTrue(original.forkPractice(0).isPractice());
-        assertTrue(original.forkPractice(0).steps().size() == 1);
+        assertEquals(1, original.forkPractice(0).steps().size());
     }
 
     @Test public void allTemplatesAndTheirTransformsHaveExactlyOneMatchingSolution() {

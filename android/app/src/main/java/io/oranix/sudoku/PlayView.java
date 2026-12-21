@@ -21,10 +21,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.Arrays;
+
 /** Native, offline board. Every cell and key is a distinct accessibility and keyboard target. */
 public final class PlayView extends ScrollView {
     private final Game game;
-    private final boolean dark, english, leftHand, coordinates, autoButton;
+    private final boolean dark, english, leftHand, coordinates, autoButton, topTools;
     private final Runnable onChanged, onHint;
     private boolean noteMode;
     private final Typeface digits;
@@ -33,6 +35,8 @@ public final class PlayView extends ScrollView {
     private final int[] icons = {R.drawable.ic_undo, R.drawable.ic_redo, R.drawable.ic_erase,
             R.drawable.ic_help, R.drawable.ic_settings, R.drawable.ic_pencil};
     private final Cell[] cells;
+    private final boolean[] selectedCells;
+    private int selectionCount;
     private final NumberKey[] keys;
     private final TextView[] tools = new TextView[6];
     private final TextView gestureHint;
@@ -46,8 +50,10 @@ public final class PlayView extends ScrollView {
         super(context);
         this.game = game;
         cells = new Cell[game.size * game.size];
+        selectedCells = new boolean[cells.length];
         keys = new NumberKey[game.size];
         autoButton = context.getSharedPreferences("paper", Context.MODE_PRIVATE).getBoolean("autoButton", true);
+        topTools = context.getSharedPreferences("paper", Context.MODE_PRIVATE).getBoolean("topTools", false);
         this.onHint = onHint;
         this.dark = dark;
         this.english = english;
@@ -82,10 +88,7 @@ public final class PlayView extends ScrollView {
         for (int i = 0; i < tools.length; i++) {
             TextView button = tools[i] = new TextView(context);
             int tint = dark ? 0xffbad0c0 : 0xff45675b;
-            Drawable icon = context.getDrawable(icons[i]).mutate();
-            icon.setTint(tint);
-            icon.setBounds(0, 0, dp(21), dp(21));
-            button.setCompoundDrawables(null, icon, null, null);
+            button.setCompoundDrawables(null, toolIcon(icons[i], tint), null, null);
             button.setCompoundDrawablePadding(dp(3));
             button.setGravity(Gravity.CENTER);
             button.setText(names[i]);
@@ -97,9 +100,11 @@ public final class PlayView extends ScrollView {
             button.setBackground(new RippleDrawable(ColorStateList.valueOf(same), null, new ColorDrawable(-1)));
             int index = i;
             button.setOnClickListener(v -> {
+                if (index == 2 && exitMultiSelect()) return;
                 if (index == 4) {
                     openSettings.run();
                 } else if (index == 3) {
+                    exitMultiSelect();
                     onHint.run();
                 } else if (index == 5 && (!autoButton || noteMode)) {
                     toggleNotes();
@@ -123,6 +128,13 @@ public final class PlayView extends ScrollView {
 
     private int dp(int value) { return Math.round(value * density); }
 
+    private Drawable toolIcon(int resource, int tint) {
+        Drawable icon = getContext().getDrawable(resource).mutate();
+        icon.setTint(tint);
+        icon.setBounds(0, 0, dp(21), dp(21));
+        return icon;
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         viewportHeight = MeasureSpec.getSize(heightSpec);
         super.onMeasure(widthSpec, heightSpec);
@@ -133,12 +145,13 @@ public final class PlayView extends ScrollView {
         boolean active = !game.complete();
         boolean editable = s >= 0 && !game.given(s);
         boolean content = editable && (game.value(s) | game.notes(s) | game.crossed(s)) != 0;
-        boolean[] enabled = {active && game.canUndo(), active && game.canRedo(), active && content,
+        boolean[] enabled = {active && game.canUndo(), active && game.canRedo(), active && (selectionCount > 0 || content),
                 active, true, active};
         for (int i = 0; i < tools.length; i++) {
             tools[i].setEnabled(enabled[i]);
             tools[i].setAlpha(enabled[i] ? 1 : 0.4f);
         }
+        updateSelectionTool();
         for (Cell cell : cells) cell.update(active);
         for (NumberKey key : keys) key.update(active);
         surface.invalidate();
@@ -160,15 +173,68 @@ public final class PlayView extends ScrollView {
         onChanged.run();
     }
 
+    // Reuse the erase slot so that long-pressing never shifts the board under the finger.
+    private void updateSelectionTool() {
+        TextView button = tools[2];
+        boolean multi = selectionCount > 0;
+        if (button.isSelected() != multi) {
+            button.setSelected(multi);
+            int color = multi ? accent : dark ? 0xffbad0c0 : 0xff45675b;
+            button.setTextColor(color);
+            button.setCompoundDrawables(null, toolIcon(multi ? R.drawable.ic_close : icons[2], color), null, null);
+            if (!multi) {
+                button.setText(english ? "Erase" : "擦除");
+                button.setContentDescription(null);
+            }
+        }
+        if (multi) {
+            button.setText((english ? "Exit (" : "退出(") + selectionCount + ")");
+            button.setContentDescription(english ? selectionCount + " selected, exit multi-select"
+                    : "已选 " + selectionCount + " 格，退出多选");
+        }
+    }
+
+    public boolean exitMultiSelect() {
+        if (selectionCount == 0) return false;
+        Arrays.fill(selectedCells, false);
+        selectionCount = 0;
+        refresh();
+        return true;
+    }
+
+    private void beginSelection(int index) {
+        Arrays.fill(selectedCells, false);
+        selectedCells[index] = true;
+        selectionCount = 1;
+        game.selected = index;
+        highlight = 0;
+        refresh();
+    }
+
     private void select(int index) {
         if (game.complete()) return;
         if (isInTouchMode()) requestFocus();
+        if (selectionCount > 0) {
+            if (game.given(index)) return;
+            if (selectedCells[index] && selectionCount == 1) {
+                exitMultiSelect();
+                return;
+            }
+            selectedCells[index] = !selectedCells[index];
+            selectionCount += selectedCells[index] ? 1 : -1;
+        }
         game.selected = index;
         afterInput();
     }
 
     private void input(int digit, Gesture gesture) {
         if (game.complete() || digit < 1 || digit > game.size || gesture == Gesture.CANCEL) return;
+        if (selectionCount > 0) {
+            // Tapping is a pencil gesture in multi-select, never a bulk fill.
+            game.markMany(selectedCells, digit, gesture == Gesture.CLEAR ? 0 : gesture == Gesture.CROSS ? 2 : 1);
+            afterInput();
+            return;
+        }
         if (game.selected < 0 || game.given(game.selected)) {
             if (gesture == Gesture.TAP) {
                 highlight = highlight == digit ? 0 : digit;
@@ -194,6 +260,7 @@ public final class PlayView extends ScrollView {
             return super.dispatchKeyEvent(event);
         }
         int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_ESCAPE && event.getAction() == KeyEvent.ACTION_DOWN && exitMultiSelect()) return true;
         boolean arrow = code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_RIGHT;
         int digit = code >= KeyEvent.KEYCODE_1 && code <= KeyEvent.KEYCODE_9
                 ? code - KeyEvent.KEYCODE_1 + 1
@@ -208,6 +275,7 @@ public final class PlayView extends ScrollView {
         }
         if (event.getAction() != KeyEvent.ACTION_DOWN || (!arrow && event.getRepeatCount() != 0)) return true;
         if (arrow) {
+            exitMultiSelect();
             int i = game.selected;
             int size = game.size;
             if (i < 0) i = (size / 2) * (size + 1);
@@ -224,10 +292,12 @@ public final class PlayView extends ScrollView {
         } else if (notes) {
             toggleNotes();
         } else if (hint) {
+            exitMultiSelect();
             onHint.run();
         } else if (digit != 0) {
             input(digit, event.isShiftPressed() ? Gesture.NOTE : Gesture.TAP);
         } else {
+            if (erase && exitMultiSelect()) return true;
             if (erase) game.erase();
             else if (code == KeyEvent.KEYCODE_Y || event.isShiftPressed()) game.redo();
             else game.undo();
@@ -244,11 +314,14 @@ public final class PlayView extends ScrollView {
             super(context);
             lines.setTextAlign(Paint.Align.CENTER);
             setMotionEventSplittingEnabled(false);
+            setOnClickListener(v -> exitMultiSelect());
+            setFocusable(false);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         @Override protected void onMeasure(int w, int h) {
             int width = MeasureSpec.getSize(w);
-            layout = new PlayLayout(width, viewportHeight, density, leftHand, coordinates, game.size);
+            layout = new PlayLayout(width, viewportHeight, density, leftHand, coordinates, game.size, topTools);
             setMeasuredDimension(width, layout.height);
             position(false);
         }
@@ -378,6 +451,8 @@ public final class PlayView extends ScrollView {
         private final Paint numbers = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint notes = new Paint(Paint.ANTI_ALIAS_FLAG);
         private int lastValue = -1, selectedDigit;
+        private boolean touching, dragging;
+        private float lastX, lastY;
 
         Cell(Context context, int index) {
             super(context);
@@ -388,14 +463,84 @@ public final class PlayView extends ScrollView {
             notes.setTextAlign(Paint.Align.CENTER);
             setFocusable(true);
             setOnClickListener(v -> select(index));
+            if (!game.given(index)) setOnLongClickListener(v -> {
+                if (game.complete()) return false;
+                // TalkBack can start a selection without a pointer, then toggle cells by tapping.
+                if (touching) {
+                    dragging = true;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                beginSelection(index);
+                return true;
+            });
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                touching = true;
+                lastX = event.getX();
+                lastY = event.getY();
+            } else if (action == MotionEvent.ACTION_MOVE && !dragging && touching
+                    && !pointInside(event.getX(), event.getY())) {
+                cancelLongPress();
+                if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && isLongClickable()) {
+                    setPressed(false);
+                    performLongClick();
+                }
+            }
+            if (dragging && selectionCount > 0 && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)) {
+                for (int i = 0; i < event.getHistorySize(); i++) {
+                    extendSelection(event.getHistoricalX(i), event.getHistoricalY(i));
+                }
+                extendSelection(event.getX(), event.getY());
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                touching = false;
+                if (dragging) {
+                    dragging = false;
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                    if (selectionCount == 1) exitMultiSelect();
+                    setPressed(false);
+                }
+            }
+            // Leave ordinary clicks, system long-press timing and scroll cancellation to View.
+            return super.onTouchEvent(event);
+        }
+
+        private boolean pointInside(float x, float y) {
+            return x >= 0 && y >= 0 && x < getWidth() && y < getHeight();
+        }
+
+        private void extendSelection(float x, float y) {
+            PlayLayout p = surface.layout;
+            float dx = x - lastX, dy = y - lastY;
+            // Sample at half-cell intervals so fast movements do not skip cells between events.
+            int steps = Math.max(1, (int) Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * 2 * game.size / p.boardSize));
+            int before = selectionCount;
+            for (int i = 1; i <= steps; i++) {
+                float bx = getLeft() - p.boardX + lastX + dx * i / steps;
+                float by = getTop() - p.boardY + lastY + dy * i / steps;
+                if (bx < 0 || by < 0 || bx >= p.boardSize || by >= p.boardSize) continue;
+                int col = (int) (((int) bx + 0.5f) * game.size / p.boardSize);
+                int row = (int) (((int) by + 0.5f) * game.size / p.boardSize);
+                int target = row * game.size + col;
+                if (selectedCells[target] || game.given(target)) continue;
+                selectedCells[target] = true;
+                selectionCount++;
+                cells[target].update(true);
+            }
+            lastX = x;
+            lastY = y;
+            if (before != selectionCount) updateSelectionTool();
         }
 
         void update(boolean active) {
-            int s = game.selected;
+            int s = selectionCount > 0 ? -1 : game.selected;
             int value = game.value(index);
             selectedDigit = highlight != 0 ? highlight : (s < 0 ? 0 : game.value(s));
             boolean peer = s >= 0 && game.peers(index, s);
-            setSelected(s == index);
+            setSelected(selectedCells[index] || s == index);
             setEnabled(active);
             int color = isSelected() ? selected : game.flagged(index) ? wrong
                     : value != 0 && value == selectedDigit ? same : peer ? peers : given;
@@ -474,7 +619,7 @@ public final class PlayView extends ScrollView {
                     canvas.drawText(LABELS[d], x, y + baseline, notes);
                 }
             }
-            if (isFocused() && !isInTouchMode()) {
+            if (selectedCells[index] || (isFocused() && !isInTouchMode())) {
                 notes.setStyle(Paint.Style.STROKE);
                 notes.setStrokeWidth(dp(2));
                 notes.setColor(accent);

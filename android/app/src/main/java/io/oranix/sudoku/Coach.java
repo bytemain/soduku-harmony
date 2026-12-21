@@ -44,6 +44,8 @@ final class Coach {
                         : "观察这一" + unit + "。其他空格都放不下 " + g.answer(i) + "，只有这一格可以。");
             }
         }
+        Coach advanced = elimination(g, choices, english);
+        if (advanced != null) return advanced;
         StringBuilder possible = new StringBuilder();
         for (int d = 1; d <= n; d++) if ((choices[best] & (1 << d)) != 0) {
             if (possible.length() > 0) possible.append(english ? ", " : "、");
@@ -52,6 +54,80 @@ final class Coach {
         return new Coach(best, english
                 ? "This cell has few candidates (" + possible + "). Try a branch, then use the bookmark to return."
                 : "这一格的候选数较少，剩下 " + possible + "。可以先试一种走法，再从书签切回这一步。");
+    }
+
+    private static String cell(int i, int n, boolean english) {
+        return english ? "R" + (i / n + 1) + "C" + (i % n + 1)
+                : "第" + (i / n + 1) + "行第" + (i % n + 1) + "列";
+    }
+
+    private static String unit(int group, int n, boolean english) {
+        String[] names = english ? new String[]{"row ", "column ", "region "}
+                : new String[]{"行", "列", "宫"};
+        int number = group % n + 1;
+        return english ? names[group / n] + number : "第" + number + names[group / n];
+    }
+
+    // Only full units must contain every digit. Variant constraints still restrict
+    // each candidate mask, but a Killer cage is never a full unit.
+    private static Coach elimination(Game game, int[] masks, boolean english) {
+        int n = game.size;
+        int[][] groups = new int[3 * n][n];
+        int[] filled = new int[n];
+        for (int i = 0; i < masks.length; i++) {
+            groups[i / n][i % n] = groups[n + i % n][i / n] = i;
+            int region = game.region(i);
+            groups[2 * n + region][filled[region]++] = i;
+        }
+        for (int[] group : groups) {
+            for (int a : group) {
+                int pair = masks[a];
+                if (Integer.bitCount(pair) != 2) continue;
+                for (int b : group) {
+                    if (b <= a || masks[b] != pair) continue;
+                    for (int i : group) {
+                        int left = masks[i] & ~pair;
+                        if (left == masks[i] || Integer.bitCount(left) != 1) continue;
+                        int x = Integer.numberOfTrailingZeros(pair);
+                        int y = Integer.numberOfTrailingZeros(pair & (pair - 1));
+                        int d = Integer.numberOfTrailingZeros(left);
+                        String first = cell(a, n, english), second = cell(b, n, english);
+                        return new Coach(i, english
+                                ? "Naked pair. " + first + " and " + second + " must use " + x + " and " + y
+                                    + ". Removing both leaves only " + d + " here."
+                                : "裸对。"+ first + "和" + second + "只能填 " + x + " 和 " + y
+                                    + "。排除这两个数后，当前格只剩 " + d + "。");
+                    }
+                }
+            }
+        }
+        for (int from = 0; from < groups.length; from++) {
+            for (int d = 1; d <= n; d++) {
+                int bit = 1 << d, common = -1, count = 0;
+                for (int i : groups[from]) {
+                    if ((masks[i] & bit) == 0) continue;
+                    int row = i / n, col = n + i % n, region = 2 * n + game.region(i);
+                    common &= (1 << row) | (1 << col) | (1 << region);
+                    count++;
+                }
+                if (count < 2) continue;
+                for (int to = 0; to < groups.length; to++) {
+                    if ((common & (1 << to)) == 0 || (from >= 2 * n) == (to >= 2 * n)) continue;
+                    for (int i : groups[to]) {
+                        if (from == i / n || from == n + i % n || from == 2 * n + game.region(i)) continue;
+                        if ((masks[i] & bit) == 0 || Integer.bitCount(masks[i]) != 2) continue;
+                        int left = Integer.numberOfTrailingZeros(masks[i] & ~bit);
+                        String source = unit(from, n, english), target = unit(to, n, english);
+                        return new Coach(i, english
+                                ? "Locked candidates. In " + source + ", " + d + " must be in " + target
+                                    + ". Removing " + d + " here leaves " + left + "."
+                                : "区块排除。" + source + "的 " + d + " 必须落在" + target
+                                    + "。当前格排除 " + d + " 后，只剩 " + left + "。");
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     void apply(Game g) {

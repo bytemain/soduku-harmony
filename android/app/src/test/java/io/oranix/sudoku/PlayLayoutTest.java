@@ -35,7 +35,7 @@ public class PlayLayoutTest {
     }
 
     @Test public void landscapeToolsStayAboveKeysAndMovingHandsDoesNotChangeSize() {
-        for (int[] screen : new int[][]{{528, 280}, {664, 320}, {960, 630}, {1280, 720}, {900, 1050}}) {
+        for (int[] screen : new int[][]{{528, 280}, {664, 320}, {960, 630}, {1280, 720}}) {
             int width = screen[0], height = screen[1];
             PlayLayout a = new PlayLayout(width, height, 1, false, true);
             PlayLayout b = new PlayLayout(width, height, 1, true, true);
@@ -50,6 +50,24 @@ public class PlayLayoutTest {
             assertEquals(a.boardSize, b.boardSize);
             assertTrue(a.toolEdge(1) >= 44);
             assertTrue(a.keySize >= 48);
+        }
+    }
+
+    @Test public void portraitTabletCanSwitchToolsWithoutMovingBoardOrLosingHandedness() {
+        for (int side : new int[]{4, 6, 9}) for (boolean left : new boolean[]{false, true}) {
+            PlayLayout rail = new PlayLayout(900, 1050, 1, left, true, side, false);
+            PlayLayout top = new PlayLayout(900, 1050, 1, left, true, side, true);
+            assertTrue(rail.split && top.split);
+            assertEquals(rail.boardX, top.boardX);
+            assertEquals(rail.boardSize, top.boardSize);
+            assertEquals(2, rail.toolColumns);
+            assertEquals(6, top.toolColumns);
+            assertTrue(top.toolsY + top.toolsHeight < top.padY);
+            assertTrue(left ? rail.padX + rail.padSize() < rail.toolsX
+                    : rail.toolsX + rail.toolsWidth < rail.padX);
+            assertEquals(rail.toolsY + rail.toolsHeight, rail.padY + rail.padHeight());
+            assertTrue(rail.toolRowEdge(1) >= 48);
+            assertTrue(rail.padX >= 0 && rail.padX + rail.padSize() <= 900);
         }
     }
 

@@ -13,6 +13,11 @@ final class PlayLayout {
     }
 
     PlayLayout(int width, int viewportHeight, float density, boolean leftHand, boolean coordinates, int size) {
+        this(width, viewportHeight, density, leftHand, coordinates, size, false);
+    }
+
+    PlayLayout(int width, int viewportHeight, float density, boolean leftHand, boolean coordinates, int size,
+               boolean topTools) {
         this.density = density;
         gridSize = size;
         int margin = Math.min(dp(8), width / 8);
@@ -29,26 +34,29 @@ final class PlayLayout {
         int yGaps = (keyRows - 1) * keyGap;
         gutter = coordinates ? dp(18) : 0;
         if (split) {
-            // On a short display stack the tools above the digits, so a swipe never covers the grid.
-            toolColumns = 6;
-            toolsWidth = Math.max(dp(264), Math.min(dp(408), Math.round(available * 0.40f)));
-            toolsHeight = dp(48);
-            int columnWidth = available - toolsWidth - dp(16);
+            // Landscape always puts tools on top. A tall tablet can place them beside the pad.
+            boolean beside = width < viewportHeight && !topTools;
+            int controlsWidth = Math.max(dp(264), Math.min(dp(408), Math.round(available * 0.40f)));
+            int start = leftHand ? margin : width - margin - controlsWidth;
+            int columnWidth = available - controlsWidth - dp(16);
             int frame = Math.min(Math.min(dp(560), columnWidth),
                     Math.max(dp(224), viewportHeight - 2 * edge));
             boardSize = frame - gutter;
-            int byWidth = (toolsWidth - xGaps) / keyColumns;
-            int byHeight = (viewportHeight - toolsHeight - gap - 2 * edge - yGaps) / keyRows;
+            toolColumns = beside ? 2 : 6;
+            toolsWidth = beside ? (controlsWidth - gap) * 2 / (keyColumns + 2) : controlsWidth;
+            int byWidth = (controlsWidth - xGaps - (beside ? toolsWidth + gap : 0)) / keyColumns;
+            int byHeight = (viewportHeight - (beside ? 0 : dp(48) + gap) - 2 * edge - yGaps) / keyRows;
             keySize = Math.max(dp(48), Math.min(dp(keyRows == 3 ? 92 : 108), Math.min(byWidth, byHeight)));
             keyHeight = keySize;
-            int controlsHeight = toolsHeight + gap + padHeight();
+            toolsHeight = beside ? Math.max(dp(144), padHeight()) : dp(48);
+            int controlsHeight = beside ? toolsHeight : toolsHeight + gap + padHeight();
             height = Math.max(viewportHeight, Math.max(frame, controlsHeight) + 2 * edge);
             boardX = (leftHand ? width - margin - columnWidth : margin) + (columnWidth - frame) / 2 + gutter;
             boardY = (height - frame) / 2 + gutter;
-            toolsX = leftHand ? margin : width - margin - toolsWidth;
+            toolsX = start + (beside && leftHand ? padSize() + gap : 0);
             toolsY = height - edge - controlsHeight;
-            padX = toolsX + (toolsWidth - padSize()) / 2;
-            padY = toolsY + toolsHeight + gap;
+            padX = start + (beside ? (leftHand ? 0 : toolsWidth + gap) : (controlsWidth - padSize()) / 2);
+            padY = height - edge - padHeight();
         } else if (smallPortrait) {
             // A small puzzle uses full touch slots with the visual gap drawn inside each key.
             toolColumns = 6;
