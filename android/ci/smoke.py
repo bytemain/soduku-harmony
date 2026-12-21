@@ -30,6 +30,21 @@ def snap(name):
     return struct.unpack('>II', png[16:24])
 
 
+def rotate(position):
+    # Rotate with our window in front. The emulator launcher can force its own
+    # orientation and overwrite a lock applied between force-stop and launch.
+    for _ in range(3):
+        shell('wm', 'user-rotation', 'lock', position)
+        shell('settings', 'put', 'system', 'user_rotation', position)
+        time.sleep(1.5)
+        png = adb('exec-out', 'screencap', '-p')
+        w, h = struct.unpack('>II', png[16:24])
+        print('Rotation', position, w, h, flush=True)
+        if (w > h) == (position == 1):
+            return
+    raise AssertionError('Could not rotate emulator')
+
+
 def wait(pattern):
     labels = []
     for _ in range(4):
@@ -74,15 +89,13 @@ def exercise():
     wait(note)
     width, height = snap('03-portrait')
     assert width < height
-    shell('wm', 'user-rotation', 'lock', 1)
-    time.sleep(1.3)
+    rotate(1)
     wait(note)
     width, height = snap('04-landscape')
     assert width > height
     shell('am', 'force-stop', APP)
-    shell('wm', 'user-rotation', 'lock', 0)
-    time.sleep(2)
     start()
+    rotate(0)
     tap('Continue this puzzle')
     wait(note)
     tap(r'5, \d remaining')
@@ -117,8 +130,7 @@ def exercise():
     wait('第.*候选 3')
     width, height = snap('10-portrait-zh')
     assert width < height
-    shell('wm', 'user-rotation', 'lock', 1)
-    time.sleep(1.3)
+    rotate(1)
     wait('第.*候选 3')
     width, height = snap('11-landscape-zh')
     assert width > height
