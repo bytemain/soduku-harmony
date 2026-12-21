@@ -1,0 +1,56 @@
+name: Android
+on:
+  push:
+    branches: [main, codex/android-edition]
+    paths:
+      - 'android/**'
+      - 'entry/src/main/resources/rawfile/fonts/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'entry/src/main/resources/rawfile/fonts/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check Android source and resources
+        run: node ../scripts/check-no-emoji.mjs .
+      - name: Test and assemble
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: Verify APK signature
+        run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Not-Bad-Sudoku-Android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-unit-tests
+          path: android/app/build/test-results/testDebugUnitTest/*.xml
+      - name: Run portrait and landscape smoke test
+        run: bash ci/emulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-screens
+          path: android/build/screens/
+          if-no-files-found: ignore

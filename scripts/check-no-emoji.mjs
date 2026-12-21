@@ -19,10 +19,10 @@ const textExtensions = new Set([
   '.ets', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.json5',
   '.html', '.htm', '.css', '.scss', '.sass', '.less', '.svg', '.xml',
   '.yml', '.yaml', '.py', '.sh', '.bash', '.zsh', '.md', '.txt',
-  '.toml', '.ini', '.conf', '.properties', '.example',
+  '.toml', '.ini', '.conf', '.properties', '.example', '.java', '.gradle',
 ]);
 const textFileNames = new Set(['Dockerfile', 'Makefile', '.gitignore', '.gitattributes', '.npmrc', '.ohpmrc']);
-const escapedStringExtensions = new Set(['.ets', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.json5']);
+const escapedStringExtensions = new Set(['.ets', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.json5', '.java']);
 const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const emojiCharacter = /[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Regional_Indicator}\p{Emoji_Modifier}\uFE0F\u20E3]/u;
 const plainCopyright = /^[\u00A9\u00AE\u2122]\uFE0E?$/u;
