@@ -133,10 +133,12 @@ public final class HomeView extends LinearLayout {
         } else if (getResources().getConfiguration().screenHeightDp >= 770
                 && getResources().getConfiguration().screenWidthDp >= 290) {
             sample.setGravity(Gravity.CENTER);
+            // Leave room inside the row for the tilted paper corners and shadow.
+            sample.setPadding(0, dp(8), 0, dp(8));
             showSample(sample);
-            add(page, sample, 32);
+            add(page, sample, 24);
         }
-        add(page, bold(t("新游戏", "New puzzle"), active ? 18 : 25), active ? 22 : 36);
+        add(page, bold(t("新游戏", "New puzzle"), active ? 18 : 25), active ? 22 : 28);
         add(page, text(t("选择难度", "Choose difficulty"), 14, muted), 14);
         LinearLayout choices = row();
         for (int i = 0; i < levels.length; i++) {
