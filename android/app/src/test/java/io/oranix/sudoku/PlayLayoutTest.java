@@ -53,6 +53,14 @@ public class PlayLayoutTest {
         }
     }
 
+    @Test public void tallPhonesUseExtraRoomForSquareKeys() {
+        PlayLayout tall = new PlayLayout(412, 770, 1f, false, false);
+        assertTrue(tall.keySize >= 88);
+        assertEquals(tall.toolsHeight, tall.padSize());
+        assertEquals(8, tall.padY - tall.boardY - tall.boardSize);
+        assertEquals(8, tall.toolsX, 1);
+    }
+
     @Test public void shortWindowsScrollInsteadOfTruncatingKeys() {
         for (int width : new int[]{232, 320, 580}) {
             PlayLayout p = new PlayLayout(width, 180, 1, false, false);

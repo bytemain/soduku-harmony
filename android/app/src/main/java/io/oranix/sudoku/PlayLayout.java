@@ -38,13 +38,14 @@ final class PlayLayout {
         } else {
             boolean stacked = available < dp(252);
             toolColumns = stacked ? 3 : 2;
-            int toolStrip = stacked ? 0 : dp(92) + gap;
-            int maxPad = Math.min(dp(212), available - toolStrip);
+            int rail = Math.max(dp(92), Math.min(dp(112), available * 28 / 100));
+            int toolStrip = stacked ? 0 : rail + gap;
+            int maxPad = Math.min(dp(296), available - toolStrip);
             int room = viewportHeight - 2 * edge - gap;
             // Keep the board the larger square. The pad can shrink to 48dp keys before scrolling.
             int padLimit = Math.max(dp(152), (room - toolStrip - gutter) / 2);
             keySize = Math.max(1, (Math.min(maxPad, padLimit) - 2 * keyGap) / 3);
-            toolsWidth = stacked ? padSize() : dp(92);
+            toolsWidth = stacked ? padSize() : rail;
             toolsHeight = stacked ? dp(96) : padSize();
             int controlsHeight = padSize() + (stacked ? toolsHeight + gap : 0);
             int frame = Math.min(Math.min(available, dp(560)), Math.max(dp(240), room - controlsHeight));

@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
@@ -17,6 +19,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -36,7 +39,8 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     private SharedPreferences prefs;
     private Game game;
     private PlayView board;
-    private TextView timer, errors;
+    private ClockView timer;
+    private TextView errors;
     private int tab;
     private boolean english, dark, leftHand, coordinates, active, finished;
     private int paper, ink;
@@ -118,9 +122,19 @@ public final class MainActivity extends Activity implements HomeView.Listener {
             return;
         }
         finished = game.complete();
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
         LinearLayout bar = new LinearLayout(this);
+        LinearLayout page = new LinearLayout(this) {
+            @Override protected void onMeasure(int w, int h) {
+                int height = MeasureSpec.getSize(h) - dp(50);
+                PlayLayout layout = new PlayLayout(MeasureSpec.getSize(w), height,
+                        getResources().getDisplayMetrics().density, leftHand, coordinates);
+                // On tall phones, center the status row in the space left above the grid.
+                int extra = layout.split ? 0 : Math.max(0, layout.boardY - layout.gutter - dp(2));
+                bar.getLayoutParams().height = dp(50) + extra;
+                super.onMeasure(w, h);
+            }
+        };
+        page.setOrientation(LinearLayout.VERTICAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), 0, dp(4), 0);
         bar.addView(icon(R.drawable.ic_arrow_left, t("返回", "Back"), this::leave), dp(44), dp(48));
@@ -129,19 +143,9 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         TextView level = text(levels[game.difficulty], 14);
         level.setTextColor(dark ? 0xff9ad7c3 : 0xff12685f);
         bar.addView(level, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
-        timer = text("", 18);
-        timer.setTypeface(Typeface.DEFAULT_BOLD);
-        timer.setGravity(Gravity.CENTER);
-        timer.setMinWidth(dp(98));
-        timer.setCompoundDrawablePadding(dp(5));
-        if (!finished) {
-            android.graphics.drawable.Drawable pause = getDrawable(R.drawable.ic_pause).mutate();
-            pause.setTint(ink);
-            pause.setBounds(0, 0, dp(17), dp(17));
-            timer.setCompoundDrawables(pause, null, null, null);
-            timer.setOnClickListener(v -> pause());
-        }
-        bar.addView(timer, WRAP_CONTENT, MATCH_PARENT);
+        timer = new ClockView();
+        if (!finished) timer.setOnClickListener(v -> pause());
+        bar.addView(timer, dp(108), dp(48));
         errors = text("", 14);
         errors.setGravity(Gravity.CENTER);
         bar.addView(errors, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
@@ -179,9 +183,46 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         return HomeView.time(game.elapsedMillis);
     }
 
+    // A ticking clock should not issue accessibility announcements or remeasure the game.
+    private final class ClockView extends View {
+        private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.drawable.Drawable pauseIcon;
+
+        ClockView() {
+            super(MainActivity.this);
+            pen.setColor(ink);
+            pen.setTypeface(Typeface.DEFAULT_BOLD);
+            pauseIcon = getDrawable(R.drawable.ic_pause).mutate();
+            pauseIcon.setTint(ink);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
+
+        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            info.setContentDescription((finished ? t("已完成 ", "Solved ") : t("暂停 ", "Pause ")) + time());
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            String value = time();
+            int end = finished ? 0 : dp(22);
+            pen.setTextSize(dp(18));
+            float width = pen.measureText(value);
+            if (width + end > getWidth()) {
+                pen.setTextSize(pen.getTextSize() * (getWidth() - end) / width);
+                width = pen.measureText(value);
+            }
+            int x = Math.round((getWidth() - end - width) / 2f);
+            int mid = getHeight() / 2;
+            if (!finished) {
+                pauseIcon.setBounds(x, mid - dp(9), x + dp(18), mid + dp(9));
+                pauseIcon.draw(canvas);
+            }
+            canvas.drawText(value, x + end, mid - (pen.ascent() + pen.descent()) / 2, pen);
+        }
+    }
+
     private void updateHeader() {
-        timer.setText(time());
-        timer.setContentDescription((game.complete() ? t("已完成 ", "Solved ") : t("暂停 ", "Pause ")) + time());
+        timer.invalidate();
         errors.setText("× " + game.errors);
         errors.setTextColor(game.errors == 0 ? ink : (dark ? 0xffffa698 : 0xffa0322b));
         errors.setContentDescription(t("错误 ", "Mistakes ") + game.errors);
@@ -191,7 +232,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         @Override public void run() {
             if (clockStart == 0 || game == null) return;
             game.elapsedMillis = baseMillis + (SystemClock.elapsedRealtime() - clockStart);
-            updateHeader();
+            timer.invalidate();
             ui.postDelayed(this, 1000 - game.elapsedMillis % 1000);
         }
     };
