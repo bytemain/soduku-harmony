@@ -269,8 +269,9 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         render();
     }
 
-    @Override public void start(int difficulty) {
-        resume(Game.create(difficulty));
+    @Override public void start(Game puzzle) {
+        puzzle.startedAt = System.currentTimeMillis();
+        resume(puzzle);
         if (!prefs.getBoolean("guided", false)) guide();
     }
 
@@ -345,7 +346,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     private void congratulations() {
         show("finished", builder().setTitle(t("解出来了", "Puzzle solved"))
                 .setMessage(time() + "     " + t("错误 ", "Mistakes ") + game.errors + "     " + t("提示 ", "Hints ") + game.hints)
-                .setPositiveButton(t("再来一局", "Play again"), (d, w) -> start(game.difficulty))
+                .setPositiveButton(t("再来一局", "Play again"), (d, w) -> start(Game.create(game.difficulty)))
                 .setNeutralButton(t("回看棋盘", "Review"), null)
                 .setNegativeButton(t("首页", "Home"), (d, w) -> { tab = 0; leave(); }));
     }

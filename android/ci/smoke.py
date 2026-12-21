@@ -74,14 +74,14 @@ def exercise():
     wait(note)
     width, height = snap('03-portrait')
     assert width < height
-    shell('settings', 'put', 'system', 'user_rotation', 1)
+    shell('wm', 'user-rotation', 'lock', 1)
     time.sleep(1.3)
     wait(note)
     width, height = snap('04-landscape')
     assert width > height
     shell('am', 'force-stop', APP)
-    shell('settings', 'put', 'system', 'user_rotation', 0)
-    time.sleep(1)
+    shell('wm', 'user-rotation', 'lock', 0)
+    time.sleep(2)
     start()
     tap('Continue this puzzle')
     wait(note)
@@ -111,10 +111,17 @@ def exercise():
     tap('Done')
     tap('首页')
     wait('继续这一局')
-    snap('09-home-zh')
+    width, height = snap('09-home-zh')
+    assert width < height
     tap('继续这一局')
     wait('第.*候选 3')
-    snap('10-portrait-zh')
+    width, height = snap('10-portrait-zh')
+    assert width < height
+    shell('wm', 'user-rotation', 'lock', 1)
+    time.sleep(1.3)
+    wait('第.*候选 3')
+    width, height = snap('11-landscape-zh')
+    assert width > height
 
 
 try:

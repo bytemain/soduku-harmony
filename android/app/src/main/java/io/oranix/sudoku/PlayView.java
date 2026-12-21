@@ -233,8 +233,13 @@ public final class PlayView extends ScrollView {
             }
             for (int i = 0; i < tools.length; i++) {
                 int col = i % p.toolColumns, row = i / p.toolColumns;
+                int toolHeight = p.toolRowEdge(row + 1) - p.toolRowEdge(row);
+                if (!placing) {
+                    int inset = Math.max(0, (toolHeight - dp(42)) / 2);
+                    tools[i].setPadding(0, inset, 0, inset);
+                }
                 fit(tools[i], p.toolsX + p.toolEdge(col), p.toolsY + p.toolRowEdge(row),
-                        p.toolEdge(col + 1) - p.toolEdge(col), p.toolRowEdge(row + 1) - p.toolRowEdge(row), placing);
+                        p.toolEdge(col + 1) - p.toolEdge(col), toolHeight, placing);
             }
             for (int i = 0; i < keys.length; i++) {
                 int step = p.keySize + p.keyGap;

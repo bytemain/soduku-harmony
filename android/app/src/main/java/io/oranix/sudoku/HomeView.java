@@ -30,7 +30,7 @@ import java.util.Locale;
 public final class HomeView extends LinearLayout {
     public interface Listener {
         void tab(int index);
-        void start(int difficulty);
+        void start(Game puzzle);
         void resume(Game game);
         void settings();
         void guide();
@@ -39,10 +39,11 @@ public final class HomeView extends LinearLayout {
 
     private final boolean english;
     private final Listener listener;
-    private final int paper, ink, muted, line, accent, primary, onPrimary, tint, tabUnderline;
+    private final int paper, boardPaper, ink, muted, line, accent, primary, onPrimary, tint, tabUnderline;
     private final Typeface digits;
     private final String[] levels, tabs;
     private int difficulty;
+    private final Game[] samples = new Game[4];
 
     public HomeView(Context context, int tab, Game game, List<Game> history, boolean dark,
                     boolean english, boolean leftHand, boolean coordinates, Listener listener) {
@@ -50,6 +51,7 @@ public final class HomeView extends LinearLayout {
         this.english = english;
         this.listener = listener;
         paper = dark ? 0xff142723 : 0xfff8f7f1;
+        boardPaper = dark ? 0xff1a302a : 0xfffffef8;
         ink = dark ? 0xfff4f3e8 : 0xff153e39;
         muted = dark ? 0xffaac0b4 : 0xff5e716b;
         line = dark ? 0xff486357 : 0xffd4ddd2;
@@ -116,6 +118,7 @@ public final class HomeView extends LinearLayout {
         add(page, brand, 0);
 
         boolean active = game != null && !game.complete();
+        LinearLayout sample = row();
         if (active) {
             LinearLayout summary = row();
             LinearLayout caption = column();
@@ -127,6 +130,11 @@ public final class HomeView extends LinearLayout {
             add(page, summary, 30);
             add(page, action(t("继续这一局", "Continue this puzzle"), true, () -> listener.resume(game)), 18);
             divider(page, 28);
+        } else if (getResources().getConfiguration().screenHeightDp >= 770
+                && getResources().getConfiguration().screenWidthDp >= 290) {
+            sample.setGravity(Gravity.CENTER);
+            showSample(sample);
+            add(page, sample, 32);
         }
         add(page, bold(t("新游戏", "New puzzle"), active ? 18 : 25), active ? 22 : 36);
         add(page, text(t("选择难度", "Choose difficulty"), 14, muted), 14);
@@ -136,6 +144,7 @@ public final class HomeView extends LinearLayout {
             Button b = action(levels[i], false, () -> {
                 difficulty = level;
                 selectLevel(choices);
+                if (sample.getChildCount() > 0) showSample(sample);
             });
             b.setPadding(dp(2), dp(6), dp(2), dp(6));
             b.setMinHeight(dp(48));
@@ -145,12 +154,29 @@ public final class HomeView extends LinearLayout {
         }
         selectLevel(choices);
         add(page, choices, 8);
-        add(page, action(t("开始新游戏", "Start new puzzle"), !active, () -> listener.start(difficulty)), 16);
+        add(page, action(t("开始新游戏", "Start new puzzle"), !active, () -> listener.start(nextPuzzle())), 16);
         if (!active) {
             divider(page, 28);
             add(page, menu(R.drawable.ic_help, t("手势指南", "Gesture guide"),
                     t("轻点填数，上滑记候选", "Tap to fill, swipe up to pencil in a note"), listener::guide), 0);
         }
+    }
+
+    private Game nextPuzzle() {
+        if (samples[difficulty] == null) samples[difficulty] = Game.create(difficulty);
+        return samples[difficulty];
+    }
+
+    private void showSample(LinearLayout sample) {
+        sample.removeAllViews();
+        int size = dp(Math.min(212, getResources().getConfiguration().screenHeightDp / 4));
+        View grid = preview(nextPuzzle());
+        grid.setBackgroundColor(boardPaper);
+        grid.setRotation(-2f);
+        grid.setElevation(dp(3));
+        grid.setContentDescription(t("新游戏题面预览", "Preview of the next puzzle"));
+        sample.addView(grid, size, size);
+        sample.setClipChildren(false);
     }
 
     private void selectLevel(LinearLayout choices) {
