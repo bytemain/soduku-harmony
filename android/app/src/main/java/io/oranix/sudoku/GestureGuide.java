@@ -16,7 +16,7 @@ final class GestureGuide extends ScrollView {
     private final TextView result;
     private float originX, originY;
 
-    GestureGuide(Context context, boolean english, boolean dark) {
+    GestureGuide(Context context, boolean english, boolean dark, int size, boolean auto, boolean validate) {
         super(context);
         this.english = english;
         ink = dark ? 0xfff4f3e8 : 0xff153e39;
@@ -26,19 +26,20 @@ final class GestureGuide extends ScrollView {
         content.setGravity(Gravity.CENTER_HORIZONTAL);
         content.setPadding(dp(20), dp(10), dp(20), dp(4));
         addView(content);
-        TextView key = label("5", 33);
+        String digit = size == 4 ? "3" : "5";
+        TextView key = label(digit, 33);
         key.setTypeface(Typeface.createFromAsset(context.getAssets(), "fonts/SourceSerif4-Regular.ttf"));
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(dark ? 0xff203b32 : 0xfffffef8);
         shape.setStroke(dp(1), dark ? 0xff739889 : 0xffadbfac);
         shape.setCornerRadius(dp(5));
         key.setBackground(shape);
-        key.setContentDescription(t("练习键 5", "Practice key 5"));
+        key.setContentDescription(t("练习键 ", "Practice key ") + digit);
         content.addView(key, dp(80), dp(80));
-        result = label(t("在 5 上向上滑试试", "Swipe up on 5 to try a note"), 15);
+        result = label(t("在 " + digit + " 上向上滑试试", "Swipe up on " + digit + " to try a note"), 15);
         result.setTextColor(accent);
         content.addView(result, LayoutParams.MATCH_PARENT, dp(48));
-        key.setOnClickListener(v -> result.setText(t("已填入 5", "Entered 5")));
+        key.setOnClickListener(v -> result.setText(t("已填入 ", "Entered ") + digit));
         key.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -51,8 +52,8 @@ final class GestureGuide extends ScrollView {
                     float dx = e.getX() - originX, dy = e.getY() - originY;
                     if (Math.hypot(dx, dy) < dp(16)) v.performClick();
                     else if (Math.abs(dy) > Math.abs(dx)) {
-                        result.setText(dy < 0 ? t("已记下候选 5", "Pencilled in 5") : t("已取消", "Cancelled"));
-                    } else result.setText(dx > 0 ? t("已划掉候选 5", "Crossed out 5") : t("已擦除候选 5", "Cleared note 5"));
+                        result.setText(dy < 0 ? t("已记下候选 ", "Pencilled in ") + digit : t("已取消", "Cancelled"));
+                    } else result.setText((dx > 0 ? t("已划掉候选 ", "Crossed out ") : t("已擦除候选 ", "Cleared note ")) + digit);
                     break;
                 case MotionEvent.ACTION_CANCEL: break;
                 default: return true;
@@ -61,8 +62,16 @@ final class GestureGuide extends ScrollView {
             v.getParent().requestDisallowInterceptTouchEvent(false);
             return true;
         });
-        TextView details = label(t("先选空格，再轻点数字填入。上滑记候选，右滑划掉，左滑擦去。\n\n轻点「候选」可自动补齐候选数。每次填数，同行、同列和同宫里相同的候选会自动消除。\n\n填错会标红，可以一直试。点右上角的书签，随时回到之前的任一步。",
-                "Select an empty cell, then tap a number. Swipe up to add a note, right to cross it out, or left to erase it.\n\nAuto fills in candidates. Entering a digit removes it from notes in the same row, column and box.\n\nMistakes appear in red. Try as often as you like. Use the bookmark to revisit any step."), 14);
+        String notes = auto ? t("轻点「候选」自动补齐候选数。", "Auto fills in candidates. ")
+                : t("轻点「笔记」可连续记候选。", "Use Notes to keep pencilling in candidates. ");
+        String feedback = validate ? t("填错会标红。", "Mistakes appear in red. ")
+                : t("冲突会标红。", "Conflicts appear in red. ");
+        TextView details = label(t("先选空格，再轻点数字填入。上滑记候选，右滑划掉，左滑擦去。",
+                "Select an empty cell, then tap a number. Swipe up to add a note, right to cross it out, or left to erase it.")
+                + "\n\n" + notes + t("填数后，同行、同列和同宫里相同的候选会自动消除。",
+                "Filling a cell clears that digit from notes in its row, column and box.")
+                + "\n\n" + feedback + t("可以一直试。点右上角的书签，随时回到之前的任一步。",
+                "Try as often as you like. Use the bookmark to revisit any step."), 14);
         details.setGravity(Gravity.START);
         details.setLineSpacing(dp(3), 1);
         content.addView(details);

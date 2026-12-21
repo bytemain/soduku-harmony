@@ -71,4 +71,36 @@ public class PlayLayoutTest {
             if (!p.split) assertTrue(p.boardY + p.boardSize < p.toolsY);
         }
     }
+
+    @Test public void smallerBoardsKeepSquareKeysAndMatchTheNumberOfDigits() {
+        for (int size : new int[]{4, 6, 9}) {
+            for (int[] dp : new int[][]{{232, 420}, {320, 540}, {393, 750}, {528, 250}, {864, 420}}) {
+                for (float density : new float[]{1, 2.625f, 3.5f}) {
+                    int width = Math.round(dp[0] * density), height = Math.round(dp[1] * density);
+                    for (boolean left : new boolean[]{false, true}) {
+                        PlayLayout p = new PlayLayout(width, height, density, left, true, size);
+                        assertEquals(size, p.keyColumns * p.keyRows);
+                        assertEquals(size == 4 ? 2 : 3, p.keyColumns);
+                        assertEquals(p.boardSize, p.cellEdge(size));
+                        assertEquals(p.keyColumns * p.keySize + (p.keyColumns - 1) * p.keyGap, p.padSize());
+                        assertEquals(p.keyRows * p.keySize + (p.keyRows - 1) * p.keyGap, p.padHeight());
+                        assertEquals(p.height - Math.round(2 * density), p.padY + p.padHeight());
+                        assertTrue(p.keySize >= Math.floor(48 * density) - 1);
+                        assertTrue(p.padX >= 0 && p.padX + p.padSize() <= width);
+                        assertTrue(p.toolsX >= 0 && p.toolsX + p.toolsWidth <= width);
+                        assertTrue(p.boardX >= p.gutter && p.boardX + p.boardSize <= width);
+                        assertTrue(p.boardY >= p.gutter && p.boardY + p.boardSize <= p.height);
+                        if (p.toolColumns == 2) {
+                            assertEquals(p.toolsHeight, p.padHeight());
+                            assertEquals(p.padY, p.toolsY);
+                            assertEquals(Math.round(8 * density), p.padY - p.boardY - p.boardSize);
+                            assertTrue(left ? p.padX + p.padSize() < p.toolsX : p.toolsX + p.toolsWidth < p.padX);
+                        } else {
+                            assertEquals(Math.round(8 * density), p.padY - p.toolsY - p.toolsHeight);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -24,6 +24,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.EditText;
+import android.widget.Button;
 import android.widget.Toast;
 
 import java.util.ArrayList;
@@ -42,7 +44,8 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     private ClockView timer;
     private TextView errors;
     private int tab;
-    private boolean english, dark, leftHand, coordinates, active, finished;
+    private boolean english, dark, leftHand, coordinates, active, finished, validate, autoButton;
+    private final java.util.concurrent.ExecutorService imports = java.util.concurrent.Executors.newSingleThreadExecutor();
     private int paper, ink;
     private long clockStart, baseMillis;
     private String overlay = "";
@@ -50,6 +53,13 @@ public final class MainActivity extends Activity implements HomeView.Listener {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        boolean watch = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH);
+        boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        if (watch || (debug && getIntent().getBooleanExtra("previewWatch", false))) {
+            startActivity(new android.content.Intent(this, WatchActivity.class));
+            finish();
+            return;
+        }
         prefs = getSharedPreferences("paper", MODE_PRIVATE);
         store = new GameStore(this);
         store.setOnError(() -> Toast.makeText(this, t("存档读写失败，请检查可用空间。", "Save unavailable. Check device storage."),
@@ -77,10 +87,15 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         if ("guide".equals(pending)) guide();
         else if ("settings".equals(pending)) settings();
         else if ("privacy".equals(pending)) privacy();
+        else if ("import".equals(pending)) {
+            importPuzzle(state.getInt("importLevel"));
+            importEntry.setText(state.getString("importDraft", ""));
+        }
         else if (game != null) {
             if ("pause".equals(pending) || "restart".equals(pending)) pause();
             if ("checkpoints".equals(pending)) checkpoints();
             if ("finished".equals(pending)) congratulations();
+            if ("hint".equals(pending)) hint();
         }
     }
 
@@ -94,6 +109,8 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         english = prefs.getBoolean("english", !"zh".equals(config.getLocales().get(0).getLanguage()));
         leftHand = prefs.getBoolean("left", false);
         coordinates = prefs.getBoolean("coordinates", false);
+        validate = prefs.getBoolean("validate", true);
+        autoButton = prefs.getBoolean("autoButton", true);
         paper = dark ? 0xff142723 : 0xfff8f7f1;
         ink = dark ? 0xfff4f3e8 : 0xff153e39;
         root.setBackgroundColor(paper);
@@ -122,14 +139,19 @@ public final class MainActivity extends Activity implements HomeView.Listener {
             return;
         }
         finished = game.complete();
+        game.validate = validate;
+        int gridSize = game.size;
         LinearLayout bar = new LinearLayout(this);
         LinearLayout page = new LinearLayout(this) {
             @Override protected void onMeasure(int w, int h) {
                 int height = MeasureSpec.getSize(h) - dp(50);
                 PlayLayout layout = new PlayLayout(MeasureSpec.getSize(w), height,
-                        getResources().getDisplayMetrics().density, leftHand, coordinates);
+                        getResources().getDisplayMetrics().density, leftHand, coordinates, gridSize);
                 // On tall phones, center the status row in the space left above the grid.
                 int extra = layout.split ? 0 : Math.max(0, layout.boardY - layout.gutter - dp(2));
+                if (MeasureSpec.getSize(w) >= dp(528)) {
+                    extra = Math.min(extra, Math.max(0, height - MeasureSpec.getSize(w) - 1));
+                }
                 bar.getLayoutParams().height = dp(50) + extra;
                 super.onMeasure(w, h);
             }
@@ -138,9 +160,18 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), 0, dp(4), 0);
         bar.addView(icon(R.drawable.ic_arrow_left, t("返回", "Back"), this::leave), dp(44), dp(48));
-        String[] levels = english ? new String[]{"Easy", "Medium", "Hard", "Expert"}
-                : new String[]{"简单", "中等", "困难", "专家"};
+        String[] levels = english ? new String[]{"Easy", "Medium", "Hard", "Expert", "Evil"}
+                : new String[]{"简单", "中等", "困难", "专家", "地狱"};
         TextView level = text(levels[game.difficulty], 14);
+        if (game.size != 9 || game.variant != 0) {
+            String[] modes = english ? new String[]{"", "Diagonal", "Jigsaw", "Killer"}
+                    : new String[]{"", "对角线", "锯齿", "杀手"};
+            level.setSingleLine(false);
+            level.setMaxLines(2);
+            level.setText(levels[game.difficulty] + "\n" + (game.variant == 0
+                    ? game.size + "×" + game.size : modes[game.variant]));
+            level.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        }
         level.setTextColor(dark ? 0xff9ad7c3 : 0xff12685f);
         bar.addView(level, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
         timer = new ClockView();
@@ -151,7 +182,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         bar.addView(errors, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
         bar.addView(icon(R.drawable.ic_checkpoint, t("检查点", "Checkpoints"), this::checkpoints), dp(48), dp(48));
         page.addView(bar, MATCH_PARENT, dp(50));
-        board = new PlayView(this, game, dark, english, leftHand, coordinates, this::changed, this::settings);
+        board = new PlayView(this, game, dark, english, leftHand, coordinates, this::changed, this::settings, this::hint);
         page.addView(board, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
         root.addView(page);
         board.requestFocus();
@@ -275,6 +306,130 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         if (!prefs.getBoolean("guided", false)) guide();
     }
 
+    private int importLevel;
+    private EditText importEntry;
+    private AlertDialog seedPicker;
+
+    @Override public void importPuzzle(int difficulty) {
+        importLevel = difficulty;
+        EditText entry = new EditText(this);
+        importEntry = entry;
+        entry.setContentDescription(t("经典题面", "Classic puzzle"));
+        entry.setMinLines(2);
+        entry.setMaxLines(4);
+        entry.setTextColor(ink);
+        entry.setHintTextColor(dark ? 0xffaac0b4 : 0xff5e716b);
+        entry.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4096)});
+        entry.setTextSize(16);
+        entry.setHint(t("粘贴经典题面或种子", "Paste a classic puzzle or seed"));
+        entry.setPadding(dp(22), dp(8), dp(22), dp(8));
+        show("import", builder().setTitle(t("导入题目", "Import puzzle"))
+                .setMessage(t("支持 4×4、6×6 和 9×9。用 0 或点表示空格。也可用鸿蒙经典种子，或生成一道对称题。",
+                        "Use 0 or dots for blanks in a 4×4, 6×6 or 9×9 grid. You can also paste a classic HarmonyOS seed or generate a symmetrical puzzle."))
+                .setView(entry)
+                .setNeutralButton(t("生成种子", "New seed"), null)
+                .setNegativeButton(t("取消", "Cancel"), null)
+                .setPositiveButton(t("开始", "Play"), null));
+        AlertDialog sheet = (AlertDialog) dialog;
+        Button run = sheet.getButton(AlertDialog.BUTTON_POSITIVE);
+        Button generate = sheet.getButton(AlertDialog.BUTTON_NEUTRAL);
+        generate.setOnClickListener(v -> {
+            String[] choices = english ? new String[]{"180°", "90°", "Mirror", "None"}
+                    : new String[]{"旋转 180°", "旋转 90°", "镜像", "无对称"};
+            AlertDialog picker = builder().setTitle(t("经典 9×9 对称方式", "Classic 9×9 symmetry"))
+                    .setItems(choices, (d, i) -> {
+                        String[] symmetry = {"rot180", "rot90", "mirror", "none"};
+                        entry.setText((difficulty + 1) + ":" + symmetry[i] + ":"
+                                + java.util.concurrent.ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE));
+                    }).create();
+            seedPicker = picker;
+            picker.setOnDismissListener(d -> seedPicker = null);
+            picker.show();
+            picker.getWindow().setBackgroundDrawable(new ColorDrawable(paper));
+        });
+        run.setOnClickListener(v -> {
+            String raw = entry.getText().toString();
+            entry.setEnabled(false);
+            generate.setEnabled(false);
+            run.setEnabled(false);
+            imports.execute(() -> {
+                Game result;
+                try {
+                    result = ClassicInput.parse(importText(raw), difficulty);
+                } catch (IllegalArgumentException | org.json.JSONException invalid) {
+                    result = null;
+                }
+                Game parsed = result;
+                ui.post(() -> {
+                    if (isDestroyed() || !sheet.isShowing() || dialog != sheet) return;
+                    if (parsed == null) {
+                        run.setEnabled(true);
+                        generate.setEnabled(true);
+                        entry.setEnabled(true);
+                        entry.setError(t("请检查格式，并确保题目有唯一解。", "Check the format and make sure there is one solution."));
+                    } else {
+                        sheet.dismiss();
+                        start(parsed);
+                    }
+                });
+            });
+        });
+    }
+
+    private static String importText(String text) throws org.json.JSONException {
+        String input = text.trim();
+        if (!input.startsWith("{") && !input.startsWith("[")) return input;
+        // Bound parser recursion before passing user-supplied text to JSONTokener.
+        int depth = 0;
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '[' || c == '{') depth++;
+            if (c == ']' || c == '}') depth--;
+            if (depth > 8 || depth < 0) throw new IllegalArgumentException();
+        }
+        Object data = new org.json.JSONTokener(input).nextValue();
+        if (data instanceof org.json.JSONObject) {
+            org.json.JSONObject object = (org.json.JSONObject) data;
+            for (String field : new String[]{"puzzle", "board", "data", "grid"}) {
+                if (object.has(field)) { data = object.get(field); break; }
+            }
+        }
+        if (data instanceof String) return (String) data;
+        if (!(data instanceof org.json.JSONArray)) throw new IllegalArgumentException();
+        org.json.JSONArray grid = (org.json.JSONArray) data;
+        StringBuilder result = new StringBuilder();
+        boolean nested = grid.opt(0) instanceof org.json.JSONArray;
+        for (int i = 0; i < (nested ? grid.length() : 1); i++) {
+            org.json.JSONArray row = nested ? grid.getJSONArray(i) : grid;
+            if (nested && row.length() != grid.length()) throw new IllegalArgumentException();
+            for (int j = 0; j < row.length(); j++) {
+                String cell = row.getString(j);
+                if (!cell.matches("[.0-9]")) throw new IllegalArgumentException();
+                result.append(cell);
+            }
+        }
+        return result.toString();
+    }
+
+    private void hint() {
+        if (game == null || game.complete()) return;
+        Coach clue = Coach.suggest(game, english);
+        if (clue == null) return;
+        int row = clue.index / game.size + 1, col = clue.index % game.size + 1;
+        show("hint", builder().setTitle(t("第 " + row + " 行，第 " + col + " 列", "Row " + row + ", column " + col))
+                .setMessage(clue.message)
+                .setNegativeButton(t("自己试试", "Try it"), (d, w) -> {
+                    game.selected = clue.index;
+                    board.refresh();
+                    store.save(game);
+                })
+                .setPositiveButton(t("帮我填入", "Fill it in"), (d, w) -> {
+                    clue.apply(game);
+                    board.refresh();
+                    changed();
+                }));
+    }
+
     private boolean hasId(long id) {
         for (Game entry : history) if (entry.startedAt == id) return true;
         return false;
@@ -325,11 +480,17 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         if (game == null || game.complete()) return;
         board.setVisibility(View.INVISIBLE);
         String[] actions = { t("继续游戏", "Continue"), t("重新开始", "Restart"),
-                t("手势指南", "Gesture guide"), t("回到首页", "Home") };
+                t("手势指南", "Gesture guide"), t("回到首页", "Home"), t("复制原始题面", "Copy starting grid") };
+        if (game.variant != 0) actions = java.util.Arrays.copyOf(actions, 4);
         show("pause", builder().setTitle(t("已暂停", "Paused")).setItems(actions, (d, index) -> {
             if (index == 1) confirmRestart();
             if (index == 2) guide();
             if (index == 3) { tab = 0; leave(); }
+            if (index == 4) {
+                getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                        android.content.ClipData.newPlainText("Sudoku", ClassicInput.clues(game)));
+                if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, t("已复制", "Copied"), Toast.LENGTH_SHORT).show();
+            }
         }));
     }
 
@@ -346,21 +507,24 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     private void congratulations() {
         show("finished", builder().setTitle(t("解出来了", "Puzzle solved"))
                 .setMessage(time() + "     " + t("错误 ", "Mistakes ") + game.errors + "     " + t("提示 ", "Hints ") + game.hints)
-                .setPositiveButton(t("再来一局", "Play again"), (d, w) -> start(Game.create(game.difficulty)))
+                .setPositiveButton(t("再来一局", "Play again"), (d, w) -> start(Game.create(game.difficulty, game.size, game.variant)))
                 .setNeutralButton(t("回看棋盘", "Review"), null)
                 .setNegativeButton(t("首页", "Home"), (d, w) -> { tab = 0; leave(); }));
     }
 
     @Override public void settings() {
-        boolean[] values = { english, dark, leftHand, coordinates };
+        boolean[] values = { english, dark, leftHand, coordinates, validate, autoButton };
         String[] names = { "使用英文  /  English", t("深色纸面", "Dark paper"),
-                t("左手键盘", "Left-handed keypad"), t("行列坐标", "Row and column labels") };
+                t("左手键盘", "Left-handed keypad"), t("行列坐标", "Row and column labels"),
+                t("校验答案（关闭后只提示冲突）", "Check answers (off checks conflicts only)"),
+                t("显示自动候选按钮", "Show Auto button") };
         show("settings", builder().setTitle(t("游戏偏好", "Preferences"))
                 .setMultiChoiceItems(names, values, (d, i, checked) -> values[i] = checked)
                 .setNegativeButton(t("取消", "Cancel"), null)
                 .setPositiveButton(t("完成", "Done"), (d, w) -> {
                     prefs.edit().putBoolean("english", values[0]).putBoolean("night", values[1])
-                            .putBoolean("left", values[2]).putBoolean("coordinates", values[3]).apply();
+                            .putBoolean("left", values[2]).putBoolean("coordinates", values[3])
+                            .putBoolean("validate", values[4]).putBoolean("autoButton", values[5]).apply();
                     readPreferences();
                     render();
                 }));
@@ -368,7 +532,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
 
     @Override public void guide() {
         show("guide", builder().setTitle(t("试试数字键", "Try the keypad"))
-                .setView(new GestureGuide(this, english, dark))
+                .setView(new GestureGuide(this, english, dark, game == null ? 9 : game.size, autoButton, validate))
                 .setPositiveButton(t("知道了", "Got it"), (d, w) -> prefs.edit().putBoolean("guided", true).apply()));
     }
 
@@ -399,6 +563,10 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
+        out.putInt("importLevel", importLevel);
+        if ("import".equals(overlay) && importEntry != null) {
+            out.putString("importDraft", importEntry.getText().toString());
+        }
         out.putInt("tab", tab);
         out.putLong("playing", game == null ? -1 : game.startedAt);
         out.putString("overlay", overlay);
@@ -418,9 +586,11 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     }
 
     @Override protected void onDestroy() {
+        if (seedPicker != null) seedPicker.dismiss();
         if (dialog != null) dialog.dismiss();
         ui.removeCallbacks(tick);
-        store.close();
+        imports.shutdownNow();
+        if (store != null) store.close();
         super.onDestroy();
     }
 }

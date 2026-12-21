@@ -5,6 +5,7 @@ import struct
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from test_modes import modes
 
 APP = 'io.oranix.sudoku.debug'
 OUT = Path('build/screens')
@@ -134,10 +135,45 @@ def exercise():
     wait('第.*候选 3')
     width, height = snap('11-landscape-zh')
     assert width > height
+    rotate(0)
+    tap('返回')
+    modes(tap, wait, snap, shell)
+    tap('导入题目')
+    tap('经典题面')
+    shell('input', 'text', '4010104301043400')
+    tap('开始')
+    wait('第4行第4列，空格')
+    tap('提示')
+    wait('第 .* 行，第 .* 列')
+    snap('18-hint')
+
+
+def watch():
+    # Run the real watch activity in a square window on the phone AVD.
+    shell('am', 'force-stop', APP)
+    try:
+        shell('wm', 'size', '480x480')
+        shell('wm', 'density', '360')
+        shell('am', 'start', '-W', '-n', APP + '/io.oranix.sudoku.MainActivity',
+              '--ez', 'previewWatch', 'true')
+        wait('New puzzle')
+        snap('19-watch-home')
+        tap('New puzzle')
+        wait('Box 1')
+        snap('20-watch-board')
+        tap('Box 1')
+        cell = tap(r'Row [1-3], column [1-3], blank')
+        tap('Digit 3')
+        wait(cell.removesuffix('blank') + '3')
+        snap('21-watch-box')
+    finally:
+        shell('wm', 'size', 'reset')
+        shell('wm', 'density', 'reset')
 
 
 try:
     exercise()
+    watch()
 except Exception:
     snap('failure')
     raise

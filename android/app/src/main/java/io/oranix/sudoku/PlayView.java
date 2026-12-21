@@ -19,19 +19,21 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /** Native, offline board. Every cell and key is a distinct accessibility and keyboard target. */
 public final class PlayView extends ScrollView {
     private final Game game;
-    private final boolean dark, english, leftHand, coordinates;
-    private final Runnable onChanged;
+    private final boolean dark, english, leftHand, coordinates, autoButton;
+    private final Runnable onChanged, onHint;
+    private boolean noteMode;
     private final Typeface digits;
     private final float density;
     private final int ink, muted, given, entered, selected, error, peers, same, wrong, accent;
     private final int[] icons = {R.drawable.ic_undo, R.drawable.ic_redo, R.drawable.ic_erase,
             R.drawable.ic_help, R.drawable.ic_settings, R.drawable.ic_pencil};
-    private final Cell[] cells = new Cell[81];
-    private final NumberKey[] keys = new NumberKey[9];
+    private final Cell[] cells;
+    private final NumberKey[] keys;
     private final TextView[] tools = new TextView[6];
     private final TextView gestureHint;
     private final Surface surface;
@@ -40,9 +42,13 @@ public final class PlayView extends ScrollView {
     private enum Gesture { TAP, NOTE, CROSS, CLEAR, CANCEL }
 
     public PlayView(Context context, Game game, boolean dark, boolean english, boolean leftHand,
-                    boolean coordinates, Runnable onChanged, Runnable openSettings) {
+                    boolean coordinates, Runnable onChanged, Runnable openSettings, Runnable onHint) {
         super(context);
         this.game = game;
+        cells = new Cell[game.size * game.size];
+        keys = new NumberKey[game.size];
+        autoButton = context.getSharedPreferences("paper", Context.MODE_PRIVATE).getBoolean("autoButton", true);
+        this.onHint = onHint;
         this.dark = dark;
         this.english = english;
         this.leftHand = leftHand;
@@ -71,7 +77,8 @@ public final class PlayView extends ScrollView {
         for (int i = 0; i < cells.length; i++) surface.addView(cells[i] = new Cell(context, i));
         String[] names = english ? new String[]{"Undo", "Redo", "Erase", "Hint", "Settings", "Auto"}
                 : new String[]{"撤销", "重做", "擦除", "提示", "设置", "候选"};
-        Runnable[] actions = {game::undo, game::redo, game::erase, game::hint, openSettings, game::autoNotes};
+        if (!autoButton) names[5] = english ? "Notes" : "笔记";
+        Runnable[] actions = {game::undo, game::redo, game::erase, onHint, openSettings, game::autoNotes};
         for (int i = 0; i < tools.length; i++) {
             TextView button = tools[i] = new TextView(context);
             int tint = dark ? 0xffbad0c0 : 0xff45675b;
@@ -92,6 +99,10 @@ public final class PlayView extends ScrollView {
             button.setOnClickListener(v -> {
                 if (index == 4) {
                     openSettings.run();
+                } else if (index == 3) {
+                    onHint.run();
+                } else if (index == 5 && (!autoButton || noteMode)) {
+                    toggleNotes();
                 } else if (!game.complete()) {
                     actions[index].run();
                     afterInput();
@@ -133,6 +144,16 @@ public final class PlayView extends ScrollView {
         surface.invalidate();
     }
 
+    private void toggleNotes() {
+        noteMode = !noteMode;
+        tools[5].setSelected(noteMode);
+        tools[5].setText(noteMode ? (english ? "Notes on" : "笔记开")
+                : autoButton ? (english ? "Auto" : "候选") : (english ? "Notes" : "笔记"));
+        tools[5].setTextColor(noteMode ? accent : dark ? 0xffbad0c0 : 0xff45675b);
+        Toast.makeText(getContext(), noteMode ? (english ? "Notes on" : "笔记模式已开启")
+                : (english ? "Notes off" : "笔记模式已关闭"), Toast.LENGTH_SHORT).show();
+    }
+
     private void afterInput() {
         highlight = 0;
         refresh();
@@ -147,7 +168,7 @@ public final class PlayView extends ScrollView {
     }
 
     private void input(int digit, Gesture gesture) {
-        if (game.complete() || gesture == Gesture.CANCEL) return;
+        if (game.complete() || digit < 1 || digit > game.size || gesture == Gesture.CANCEL) return;
         if (game.selected < 0 || game.given(game.selected)) {
             if (gesture == Gesture.TAP) {
                 highlight = highlight == digit ? 0 : digit;
@@ -156,7 +177,10 @@ public final class PlayView extends ScrollView {
             return;
         }
         switch (gesture) {
-            case TAP: game.put(digit); break;
+            case TAP:
+                if (noteMode) game.note(digit);
+                else game.put(digit);
+                break;
             case NOTE: game.note(digit); break;
             case CROSS: game.cross(digit); break;
             case CLEAR: game.clearNote(digit); break;
@@ -177,23 +201,30 @@ public final class PlayView extends ScrollView {
                         ? code - KeyEvent.KEYCODE_NUMPAD_1 + 1 : 0;
         boolean erase = code == KeyEvent.KEYCODE_DEL || code == KeyEvent.KEYCODE_FORWARD_DEL
                 || code == KeyEvent.KEYCODE_0 || code == KeyEvent.KEYCODE_NUMPAD_0;
-        if (!arrow && !erase && digit == 0 && code != KeyEvent.KEYCODE_Z && code != KeyEvent.KEYCODE_Y) {
+        boolean notes = code == KeyEvent.KEYCODE_N || code == KeyEvent.KEYCODE_TAB;
+        boolean hint = code == KeyEvent.KEYCODE_H;
+        if (!arrow && !erase && !notes && !hint && digit == 0 && code != KeyEvent.KEYCODE_Z && code != KeyEvent.KEYCODE_Y) {
             return super.dispatchKeyEvent(event);
         }
         if (event.getAction() != KeyEvent.ACTION_DOWN || (!arrow && event.getRepeatCount() != 0)) return true;
         if (arrow) {
             int i = game.selected;
-            if (i < 0) i = 40;
+            int size = game.size;
+            if (i < 0) i = (size / 2) * (size + 1);
             else {
-                int row = i / 9, col = i % 9;
+                int row = i / size, col = i % size;
                 if (code == KeyEvent.KEYCODE_DPAD_UP) row = Math.max(0, row - 1);
-                if (code == KeyEvent.KEYCODE_DPAD_DOWN) row = Math.min(8, row + 1);
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN) row = Math.min(size - 1, row + 1);
                 if (code == KeyEvent.KEYCODE_DPAD_LEFT) col = Math.max(0, col - 1);
-                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) col = Math.min(8, col + 1);
-                i = row * 9 + col;
+                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) col = Math.min(size - 1, col + 1);
+                i = row * size + col;
             }
             cells[i].requestFocus();
             select(i);
+        } else if (notes) {
+            toggleNotes();
+        } else if (hint) {
+            onHint.run();
         } else if (digit != 0) {
             input(digit, event.isShiftPressed() ? Gesture.NOTE : Gesture.TAP);
         } else {
@@ -217,7 +248,7 @@ public final class PlayView extends ScrollView {
 
         @Override protected void onMeasure(int w, int h) {
             int width = MeasureSpec.getSize(w);
-            layout = new PlayLayout(width, viewportHeight, density, leftHand, coordinates);
+            layout = new PlayLayout(width, viewportHeight, density, leftHand, coordinates, game.size);
             setMeasuredDimension(width, layout.height);
             position(false);
         }
@@ -227,7 +258,7 @@ public final class PlayView extends ScrollView {
         private void position(boolean placing) {
             PlayLayout p = layout;
             for (int i = 0; i < cells.length; i++) {
-                int col = i % 9, row = i / 9;
+                int col = i % game.size, row = i / game.size;
                 fit(cells[i], p.boardX + p.cellEdge(col), p.boardY + p.cellEdge(row),
                         p.cellEdge(col + 1) - p.cellEdge(col), p.cellEdge(row + 1) - p.cellEdge(row), placing);
             }
@@ -243,7 +274,8 @@ public final class PlayView extends ScrollView {
             }
             for (int i = 0; i < keys.length; i++) {
                 int step = p.keySize + p.keyGap;
-                fit(keys[i], p.padX + i % 3 * step, p.padY + i / 3 * step, p.keySize, p.keySize, placing);
+                fit(keys[i], p.padX + i % p.keyColumns * step, p.padY + i / p.keyColumns * step,
+                        p.keySize, p.keySize, placing);
             }
             fit(gestureHint, p.toolsX, p.toolsY + (p.toolsHeight - dp(48)) / 2,
                     p.toolsWidth, dp(48), placing);
@@ -259,25 +291,84 @@ public final class PlayView extends ScrollView {
             super.dispatchDraw(canvas);
             PlayLayout p = layout;
             int left = p.boardX, top = p.boardY, n = p.boardSize;
-            for (int i = 0; i <= 9; i++) {
-                boolean strong = i % 3 == 0;
-                lines.setColor(strong ? (dark ? 0xffa2b9aa : 0xff58776d) : (dark ? 0xff426052 : 0xffc3cfc5));
-                lines.setStrokeWidth(Math.max(1, density * (strong ? (i == 0 || i == 9 ? 1.5f : 1.15f) : 0.5f)));
-                int offset = p.cellEdge(i);
-                canvas.drawLine(left + offset, top, left + offset, top + n, lines);
-                canvas.drawLine(left, top + offset, left + n, top + offset, lines);
-            }
+            drawGrid(canvas, lines, game, left, top, n, dark ? 0xff426052 : 0xffc3cfc5,
+                    dark ? 0xffa2b9aa : 0xff58776d, Math.max(1, density * 0.5f), density * 1.15f);
             if (coordinates) {
                 lines.setColor(muted);
                 lines.setTextSize(Math.min(dp(11), n / 13f));
                 float baseline = -(lines.ascent() + lines.descent()) / 2;
-                for (int i = 0; i < 9; i++) {
+                for (int i = 0; i < game.size; i++) {
                     float center = (p.cellEdge(i) + p.cellEdge(i + 1)) / 2f;
                     String label = Integer.toString(i + 1);
                     canvas.drawText(label, left + center, top - p.gutter / 2f + baseline, lines);
                     canvas.drawText(label, left - p.gutter / 2f, top + center + baseline, lines);
                 }
             }
+        }
+    }
+
+    /** Shared by the live board, home preview and timeline. Only real region boundaries are bold. */
+    static void drawGrid(Canvas canvas, Paint pen, Game game, int x, int y, int side,
+                         int minorColor, int majorColor, float minorWidth, float majorWidth) {
+        int n = game.size;
+        float unit = side / (float) n;
+        pen.setStrokeWidth(minorWidth);
+        pen.setColor(minorColor);
+        for (int i = 1; i < n; i++) {
+            int offset = Math.round(i * unit);
+            canvas.drawLine(x + offset, y, x + offset, y + side, pen);
+            canvas.drawLine(x, y + offset, x + side, y + offset, pen);
+        }
+        Paint.Align align = pen.getTextAlign();
+        float savedSize = pen.getTextSize();
+        for (int i = 0; i < n * n; i++) {
+            int row = i / n, col = i % n;
+            int l = x + Math.round(col * unit), r = x + Math.round((col + 1) * unit);
+            int t = y + Math.round(row * unit), b = y + Math.round((row + 1) * unit);
+            pen.setColor(majorColor);
+            pen.setStrokeWidth(majorWidth);
+            if (col > 0 && game.region(i) != game.region(i - 1)) canvas.drawLine(l, t, l, b, pen);
+            if (row > 0 && game.region(i) != game.region(i - n)) canvas.drawLine(l, t, r, t, pen);
+            if (game.variant == 1 && (row == col || row + col == n - 1)) {
+                pen.setAlpha(38);
+                canvas.drawRect(l, t, r, b, pen);
+            }
+            if (game.variant == 3) {
+                int id = game.cage(i);
+                boolean left = col == 0 || game.cage(i - 1) != id;
+                boolean right = col == n - 1 || game.cage(i + 1) != id;
+                boolean top = row == 0 || game.cage(i - n) != id;
+                boolean bottom = row == n - 1 || game.cage(i + n) != id;
+                float inset = unit * 0.065f;
+                float x1 = left ? l + inset : l, x2 = right ? r - inset : r;
+                float y1 = top ? t + inset : t, y2 = bottom ? b - inset : b;
+                pen.setStrokeWidth(Math.max(1f, unit * 0.016f));
+                pen.setAlpha(205);
+                if (top) dashed(canvas, pen, x1, y1, x2, y1);
+                if (bottom) dashed(canvas, pen, x1, y2, x2, y2);
+                if (left) dashed(canvas, pen, x1, y1, x1, y2);
+                if (right) dashed(canvas, pen, x2, y1, x2, y2);
+                if (game.cageStart(i)) {
+                    pen.setColor(majorColor);
+                    pen.setTextAlign(Paint.Align.LEFT);
+                    pen.setTextSize(unit * 0.235f);
+                    canvas.drawText(Integer.toString(game.cageSum(i)), l + unit * 0.10f, t + unit * 0.265f, pen);
+                }
+            }
+        }
+        pen.setColor(majorColor);
+        pen.setTextSize(savedSize);
+        pen.setTextAlign(align);
+        pen.setStrokeWidth(majorWidth * 1.3f);
+        pen.setStyle(Paint.Style.STROKE);
+        canvas.drawRect(x, y, x + side, y + side, pen);
+        pen.setStyle(Paint.Style.FILL);
+    }
+
+    private static void dashed(Canvas canvas, Paint pen, float x1, float y1, float x2, float y2) {
+        float dx = (x2 - x1) / 9f, dy = (y2 - y1) / 9f;
+        for (int part = 0; part < 9; part += 2) {
+            canvas.drawLine(x1 + part * dx, y1 + part * dy, x1 + (part + 1) * dx, y1 + (part + 1) * dy, pen);
         }
     }
 
@@ -304,11 +395,10 @@ public final class PlayView extends ScrollView {
             int s = game.selected;
             int value = game.value(index);
             selectedDigit = highlight != 0 ? highlight : (s < 0 ? 0 : game.value(s));
-            boolean peer = s >= 0 && (index / 9 == s / 9 || index % 9 == s % 9 ||
-                    (index / 27 == s / 27 && index % 9 / 3 == s % 9 / 3));
+            boolean peer = s >= 0 && game.peers(index, s);
             setSelected(s == index);
             setEnabled(active);
-            int color = isSelected() ? selected : game.wrong(index) ? wrong
+            int color = isSelected() ? selected : game.flagged(index) ? wrong
                     : value != 0 && value == selectedDigit ? same : peer ? peers : given;
             setBackgroundColor(color);
             if (lastValue >= 0 && value != lastValue && value != 0 && !game.given(index)) {
@@ -322,18 +412,26 @@ public final class PlayView extends ScrollView {
 
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(info);
-            int row = index / 9 + 1, column = index % 9 + 1;
+            int row = index / game.size + 1, column = index % game.size + 1;
             StringBuilder label = new StringBuilder(english ? "Row " + row + ", column " + column + ", "
                     : "第" + row + "行第" + column + "列，");
             int value = game.value(index);
             if (value != 0) {
                 label.append(value);
                 if (game.given(index)) label.append(english ? ", clue" : "，题目数字");
-                if (game.wrong(index)) label.append(english ? ", incorrect" : "，错误");
+                if (game.flagged(index)) label.append(english ? ", incorrect" : "，错误");
             } else {
                 label.append(english ? "blank" : "空格");
                 describeNotes(label, game.notes(index), english ? ", candidates" : "，候选");
                 describeNotes(label, game.crossed(index), english ? ", crossed out" : "，划除");
+            }
+            if (game.variant == 1 && (row == column || row + column == game.size + 1)) {
+                label.append(english ? ", diagonal" : "，对角线");
+            } else if (game.variant == 2) {
+                label.append(english ? ", region " : "，宫 ").append(game.region(index) + 1);
+            } else if (game.variant == 3) {
+                label.append(english ? ", cage " : "，笼 ").append(game.cage(index) + 1);
+                label.append(english ? ", sum " : "，和 ").append(game.cageSum(index));
             }
             info.setContentDescription(label);
         }
@@ -341,28 +439,36 @@ public final class PlayView extends ScrollView {
         private void describeNotes(StringBuilder text, int mask, String label) {
             if (mask == 0) return;
             text.append(label);
-            for (int d = 1; d <= 9; d++) if ((mask & (1 << d)) != 0) text.append(' ').append(d);
+            for (int d = 1; d <= game.size; d++) if ((mask & (1 << d)) != 0) text.append(' ').append(d);
         }
 
         @Override protected void onDraw(Canvas canvas) {
             int width = getWidth(), height = getHeight();
             int value = game.value(index);
+            boolean killer = game.variant == 3;
+            float header = killer && game.cageStart(index) ? height * 0.21f : 0;
             if (value != 0) {
-                numbers.setColor(game.wrong(index) ? error : game.given(index) ? ink : entered);
-                numbers.setTextSize(Math.min(dp(33), Math.min(width, height) * 0.585f));
-                canvas.drawText(LABELS[value], width / 2f, height / 2f + numbers.getTextSize() * 0.336f, numbers);
+                numbers.setColor(game.flagged(index) ? error : game.given(index) ? ink : entered);
+                numbers.setTextSize(Math.min(dp(game.size == 9 ? 33 : 42),
+                        Math.min(width, height) * (killer ? 0.515f : 0.585f)));
+                canvas.drawText(LABELS[value], width / 2f, (height + header) / 2 + numbers.getTextSize() * 0.336f, numbers);
             } else {
                 int marks = game.notes(index), crossed = game.crossed(index);
-                notes.setTextSize(Math.min(dp(14), Math.min(width, height) * 0.25f));
+                int columns = game.size == 4 ? 2 : 3, rows = game.size / columns;
+                float inset = killer ? width * 0.075f : 0;
+                float slotX = (width - 2 * inset) / columns;
+                float slotY = (height - 2 * inset - header) / rows;
+                float slot = Math.min(slotX, slotY);
+                notes.setTextSize(Math.min(dp(game.size == 9 ? 14 : 18), slot * 0.78f));
                 float baseline = -(notes.ascent() + notes.descent()) * 0.5f;
-                for (int d = 1; d <= 9; d++) {
+                for (int d = 1; d <= game.size; d++) {
                     if (((marks | crossed) & (1 << d)) == 0) continue;
-                    float x = ((d - 1) % 3 + 0.5f) * width / 3f;
-                    float y = ((d - 1) / 3 + 0.5f) * height / 3f;
+                    float x = inset + ((d - 1) % columns + 0.5f) * slotX;
+                    float y = inset + header + ((d - 1) / columns + 0.5f) * slotY;
                     boolean eliminated = (crossed & (1 << d)) != 0;
                     if (d == selectedDigit && !eliminated) {
                         notes.setColor(dark ? 0xff3c5742 : 0xffd5e8de);
-                        canvas.drawCircle(x, y, Math.min(width, height) / 6f, notes);
+                        canvas.drawCircle(x, y, slot * 0.49f, notes);
                     }
                     notes.setColor(d == selectedDigit && !eliminated ? accent : muted);
                     notes.setStrikeThruText(eliminated);

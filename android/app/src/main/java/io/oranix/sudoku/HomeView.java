@@ -1,6 +1,8 @@
 package io.oranix.sudoku;
 
+import android.app.Dialog;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -13,6 +15,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.ImageView;
@@ -31,23 +34,29 @@ public final class HomeView extends LinearLayout {
     public interface Listener {
         void tab(int index);
         void start(Game puzzle);
+        void importPuzzle(int difficulty);
         void resume(Game game);
         void settings();
         void guide();
         void privacy();
     }
 
-    private final boolean english;
+    private static final int LIBRARY_LEVELS = 4;
+    private static final int[] SIZES = {4, 6, 9};
+    private final boolean english, dark;
+    private final SharedPreferences preferences;
     private final Listener listener;
     private final int paper, boardPaper, ink, muted, line, accent, primary, onPrimary, tint, tabUnderline;
     private final Typeface digits;
-    private final String[] levels, tabs;
-    private int difficulty;
-    private final Game[] samples = new Game[4];
+    private final String[] levels, tabs, variants;
+    private int difficulty, size, variant;
+    private final Game[] samples;
+    private Dialog chooser;
 
     public HomeView(Context context, int tab, Game game, List<Game> history, boolean dark,
                     boolean english, boolean leftHand, boolean coordinates, Listener listener) {
         super(context);
+        this.dark = dark;
         this.english = english;
         this.listener = listener;
         paper = dark ? 0xff142723 : 0xfff8f7f1;
@@ -61,11 +70,17 @@ public final class HomeView extends LinearLayout {
         tint = dark ? 0xff365645 : 0xffd9e8b7;
         tabUnderline = dark ? 0xffc4de85 : 0xff708449;
         digits = Typeface.createFromAsset(context.getAssets(), "fonts/SourceSerif4-Regular.ttf");
-        levels = english ? new String[]{"Easy", "Medium", "Hard", "Expert"}
-                         : new String[]{"简单", "中等", "困难", "专家"};
+        levels = english ? new String[]{"Easy", "Medium", "Hard", "Expert", "Evil"}
+                         : new String[]{"简单", "中等", "困难", "专家", "地狱"};
+        variants = english ? new String[]{"Classic", "Diagonal", "Jigsaw", "Killer"}
+                           : new String[]{"经典", "对角线", "锯齿", "杀手"};
         tabs = english ? new String[]{"Home", "History", "Stats", "Settings"}
                        : new String[]{"首页", "历史", "统计", "设置"};
-        difficulty = game == null ? 0 : game.difficulty;
+        preferences = context.getSharedPreferences("paper", Context.MODE_PRIVATE);
+        difficulty = preferences.getInt("newDifficulty", game == null ? 0 : game.difficulty);
+        size = preferences.getInt("newSize", game == null ? 9 : game.size);
+        variant = preferences.getInt("newVariant", game == null ? 0 : game.variant);
+        samples = new Game[levels.length];
         setBackgroundColor(paper);
         setOrientation(VERTICAL);
         setGravity(Gravity.CENTER_HORIZONTAL);
@@ -97,7 +112,7 @@ public final class HomeView extends LinearLayout {
                     break;
                 case 2: stats(content, history); break;
                 case 3: settings(content, dark, leftHand, coordinates); break;
-                default: home(content, game);
+                default: home(content, game, history);
             }
         }
         pane.addView(body, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
@@ -105,7 +120,7 @@ public final class HomeView extends LinearLayout {
         add(pane, navigation(tab), 0);
     }
 
-    private void home(LinearLayout page, Game game) {
+    private void home(LinearLayout page, Game game, List<Game> history) {
         LinearLayout brand = row();
         ImageView logo = new ImageView(getContext());
         logo.setImageResource(R.drawable.ic_logo);
@@ -122,7 +137,7 @@ public final class HomeView extends LinearLayout {
         if (active) {
             LinearLayout summary = row();
             LinearLayout caption = column();
-            add(caption, text(t("正在进行", "Current puzzle"), 14, muted), 0);
+            add(caption, text(t("正在进行", "Current puzzle") + " · " + boardName(game.size, game.variant), 14, muted), 0);
             add(caption, bold(levels[game.difficulty], 26), 6);
             add(caption, text(t("进度 ", "") + game.progress() + t("%", "% solved") + "  ·  " + time(game.elapsedMillis), 14, muted), 5);
             stretch(summary, caption);
@@ -135,37 +150,46 @@ public final class HomeView extends LinearLayout {
             sample.setGravity(Gravity.CENTER);
             // Leave room inside the row for the tilted paper corners and shadow.
             sample.setPadding(0, dp(8), 0, dp(8));
+            sample.setClipToPadding(false);
+            sample.setClipChildren(false);
             showSample(sample);
             add(page, sample, 24);
         }
-        add(page, bold(t("新游戏", "New puzzle"), active ? 18 : 25), active ? 22 : 28);
-        add(page, text(t("选择难度", "Choose difficulty"), 14, muted), 14);
-        LinearLayout choices = row();
-        for (int i = 0; i < levels.length; i++) {
-            int level = i;
-            Button b = action(levels[i], false, () -> {
-                difficulty = level;
-                selectLevel(choices);
-                if (sample.getChildCount() > 0) showSample(sample);
-            });
-            b.setPadding(dp(2), dp(6), dp(2), dp(6));
-            b.setMinHeight(dp(48));
-            b.setMaxLines(1);
-            b.setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, TypedValue.COMPLEX_UNIT_SP);
-            stretch(choices, b);
-        }
-        selectLevel(choices);
+        LinearLayout header = row();
+        stretch(header, bold(t("新游戏", "New puzzle"), active ? 18 : 22));
+        Button mode = disclosure("");
+        updateMode(mode);
+        mode.setOnClickListener(v -> boardOptions(mode, sample));
+        header.addView(mode, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        add(page, header, active ? 16 : 20);
+        add(page, text(t("选择难度", "Choose difficulty"), 14, muted), 6);
+        LinearLayout choices = segments(levels, difficulty, level -> {
+            difficulty = level;
+            preferences.edit().putInt("newDifficulty", level).apply();
+            if (sample.getChildCount() > 0) showSample(sample);
+        });
         add(page, choices, 8);
         add(page, action(t("开始新游戏", "Start new puzzle"), !active, () -> listener.start(nextPuzzle())), 16);
+        LinearLayout sources = row();
+        Button library = disclosure(t("题库", "Puzzle library"));
+        library.setOnClickListener(v -> openLibrary(history));
+        Button importPuzzle = disclosure(t("导入题目", "Import puzzle"));
+        importPuzzle.setOnClickListener(v -> listener.importPuzzle(difficulty));
+        stretch(sources, library);
+        stretch(sources, importPuzzle);
+        add(page, sources, 6);
         if (!active) {
-            divider(page, 28);
+            divider(page, 8);
             add(page, menu(R.drawable.ic_help, t("手势指南", "Gesture guide"),
                     t("轻点填数，上滑记候选", "Tap to fill, swipe up to pencil in a note"), listener::guide), 0);
         }
     }
 
     private Game nextPuzzle() {
-        if (samples[difficulty] == null) samples[difficulty] = Game.create(difficulty);
+        Game previous = samples[difficulty];
+        if (previous == null || previous.size != size || previous.variant != variant) {
+            samples[difficulty] = Game.create(difficulty, size, variant);
+        }
         return samples[difficulty];
     }
 
@@ -178,17 +202,204 @@ public final class HomeView extends LinearLayout {
         grid.setElevation(dp(3));
         grid.setContentDescription(t("新游戏题面预览", "Preview of the next puzzle"));
         sample.addView(grid, size, size);
-        sample.setClipChildren(false);
     }
 
-    private void selectLevel(LinearLayout choices) {
-        for (int i = 0; i < levels.length; i++) {
+    private LinearLayout segments(String[] labels, int selected, java.util.function.IntConsumer onSelect) {
+        LinearLayout choices = row();
+        for (int i = 0; i < labels.length; i++) {
+            int index = i;
+            Button b = action(labels[i], false, () -> {
+                selectSegment(choices, index);
+                onSelect.accept(index);
+            });
+            b.setPadding(dp(2), dp(5), dp(2), dp(5));
+            b.setMinHeight(dp(48));
+            b.setMaxLines(1);
+            b.setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, TypedValue.COMPLEX_UNIT_SP);
+            stretch(choices, b);
+        }
+        selectSegment(choices, selected);
+        return choices;
+    }
+
+    private void selectSegment(LinearLayout choices, int index) {
+        for (int i = 0; i < choices.getChildCount(); i++) {
             Button button = (Button) choices.getChildAt(i);
-            boolean selected = i == difficulty;
+            boolean selected = i == index;
             button.setSelected(selected);
             button.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
             button.setTextColor(selected ? ink : muted);
             button.setBackground(surface(selected ? tint : Color.TRANSPARENT, false));
+        }
+    }
+
+    private String boardName(int side, int rule) {
+        return variants[rule] + " " + side + "×" + side;
+    }
+
+    private Button disclosure(String label) {
+        Button button = action(label, false, () -> {});
+        button.setMinHeight(dp(48));
+        button.setTextSize(15);
+        button.setPadding(dp(6), dp(5), dp(6), dp(5));
+        button.setTextColor(accent);
+        button.setBackground(surface(Color.TRANSPARENT, false));
+        android.graphics.drawable.Drawable arrow = getContext().getDrawable(R.drawable.ic_arrow_right).mutate();
+        arrow.setTint(accent);
+        arrow.setBounds(0, 0, dp(16), dp(16));
+        button.setCompoundDrawablePadding(dp(4));
+        button.setCompoundDrawables(null, null, arrow, null);
+        return button;
+    }
+
+    private void updateMode(Button button) {
+        button.setText(boardName(size, variant));
+        button.setContentDescription(t("棋盘, ", "Board, ") + button.getText());
+    }
+
+    private void chooseBoard(int side, int rule, Button mode, LinearLayout sample) {
+        chooser.dismiss();
+        size = side;
+        variant = rule;
+        preferences.edit().putInt("newSize", size).putInt("newVariant", variant).apply();
+        updateMode(mode);
+        if (sample.getChildCount() > 0) showSample(sample);
+    }
+
+    private void boardOptions(Button mode, LinearLayout sample) {
+        LinearLayout body = column();
+        add(body, text(t("经典数独", "Classic Sudoku"), 14, muted), 4);
+        String[] sizes = new String[SIZES.length];
+        int selected = -1;
+        for (int i = 0; i < SIZES.length; i++) {
+            sizes[i] = SIZES[i] + "×" + SIZES[i];
+            if (variant == 0 && size == SIZES[i]) selected = i;
+        }
+        add(body, segments(sizes, selected, i -> chooseBoard(SIZES[i], 0, mode, sample)), 6);
+        add(body, text(t("变体数独 · 9×9", "Variants · 9×9"), 14, muted), 20);
+        String[] tips = { "",
+                t("两条对角线上也要分别填满 1 至 9。", "Both diagonals must also contain 1 to 9."),
+                t("粗线划分出不规则宫格，每个宫都要填满 1 至 9。", "Fill each outlined region with 1 to 9."),
+                t("每个虚线框内的数字不能重复，和等于左上角的数。",
+                        "Each cage adds up to its marked total, with no repeated digits.") };
+        for (int i = 1; i < variants.length; i++) {
+            int rule = i;
+            divider(body, 8);
+            LinearLayout choice = column();
+            choice.setPadding(dp(10), dp(10), dp(10), dp(10));
+            choice.setBackground(surface(variant == rule ? tint : Color.TRANSPARENT, false));
+            choice.setSelected(variant == rule);
+            choice.setFocusable(true);
+            choice.setContentDescription(variants[rule]);
+            add(choice, bold(variants[i], 16), 0);
+            add(choice, text(tips[i], 13, muted), 4);
+            choice.setOnClickListener(v -> chooseBoard(9, rule, mode, sample));
+            add(body, choice, 8);
+        }
+        showChooser(t("选择棋盘", "Choose a board"), body);
+    }
+
+    private void showChooser(String title, LinearLayout body) {
+        Dialog sheet = new Dialog(getContext(), dark ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert);
+        chooser = sheet;
+        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel = column();
+        panel.setPadding(dp(16), dp(10), dp(16), dp(10));
+        panel.setBackgroundColor(paper);
+        LinearLayout header = row();
+        stretch(header, bold(title, 20));
+        Button close = action(t("关闭", "Close"), false, sheet::dismiss);
+        close.setTextSize(15);
+        close.setMinHeight(dp(48));
+        close.setTextColor(accent);
+        close.setBackground(surface(Color.TRANSPARENT, false));
+        header.addView(close);
+        add(panel, header, 0);
+        ScrollView scroll = new ScrollView(getContext());
+        scroll.addView(body);
+        panel.addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        sheet.setContentView(panel);
+        sheet.setOnDismissListener(ignored -> { if (chooser == sheet) chooser = null; });
+        sheet.getWindow().setBackgroundDrawable(new ColorDrawable(paper));
+        sheet.setCanceledOnTouchOutside(true);
+        sheet.show();
+        sheet.getWindow().setLayout(Math.min(dp(448), getWidth() - dp(28)), LayoutParams.WRAP_CONTENT);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (chooser != null) chooser.dismiss();
+        super.onDetachedFromWindow();
+    }
+
+    private void openLibrary(List<Game> history) {
+        LinearLayout body = column();
+        int initial = difficulty < LIBRARY_LEVELS ? difficulty : 0;
+        String[] labels = java.util.Arrays.copyOf(levels, LIBRARY_LEVELS);
+        LinearLayout catalog = column();
+        add(body, segments(labels, initial, i -> libraryLevel(catalog, i, history)), 4);
+        add(body, catalog, 12);
+        libraryLevel(catalog, initial, history);
+        showChooser(t("题库", "Puzzle library"), body);
+    }
+
+    private void libraryLevel(LinearLayout catalog, int level, List<Game> history) {
+        catalog.removeAllViews();
+        int count = Puzzles.count(level);
+        Game[] recent = new Game[count];
+        boolean[] complete = new boolean[count];
+        int solved = 0;
+        for (Game game : history) {
+            int i = game.libraryIndex;
+            if (game.difficulty != level || i < 0 || i >= count) continue;
+            if (recent[i] == null) recent[i] = game;
+            if (!complete[i] && game.complete()) {
+                solved++;
+                complete[i] = true;
+            }
+        }
+        String[] collections = english
+                ? new String[]{"First steps", "Next steps", "Advanced", "Expert puzzles"}
+                : new String[]{"入门精选", "进阶挑战", "高手之路", "专家难题"};
+        LinearLayout title = row();
+        stretch(title, bold(collections[level], 16));
+        title.addView(text(solved + " / " + count + t(" 已完成", " solved"), 14, muted));
+        add(catalog, title, 2);
+        add(catalog, text(t("经典 9×9 · 选择题号开始或继续", "Classic 9×9 · Pick a puzzle to start or resume"), 13, muted), 6);
+        int columns = getWidth() >= dp(352) ? 4 : 3;
+        for (int base = 0; base < count; base += columns) {
+            LinearLayout strip = row();
+            for (int col = 0; col < columns; col++) {
+                int index = base + col;
+                if (index >= count) {
+                    stretch(strip, new View(getContext()));
+                    continue;
+                }
+                Game game = recent[index];
+                String status = game == null ? t("未开始", "New") : game.complete() ? t("已完成", "Solved")
+                        : game.progress() + "%";
+                LinearLayout tile = column();
+                tile.setMinimumHeight(dp(64));
+                tile.setGravity(Gravity.CENTER);
+                tile.setPadding(dp(1), dp(6), dp(1), dp(6));
+                tile.setBackground(surface(game != null && game.complete() ? tint : boardPaper, false));
+                TextView number = bold(String.valueOf(index + 1), 18);
+                number.setTypeface(digits);
+                tile.addView(number, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+                tile.addView(text(status, 12, game == null ? muted : accent),
+                        LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+                tile.setContentDescription(t("第 " + (index + 1) + " 题", "Puzzle " + (index + 1)) + ", " + status);
+                tile.setFocusable(true);
+                tile.setOnClickListener(v -> {
+                    chooser.dismiss();
+                    if (game == null) listener.start(Game.library(level, index));
+                    else listener.resume(game);
+                });
+                LayoutParams params = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1);
+                params.setMargins(dp(2), 0, dp(2), 0);
+                strip.addView(tile, params);
+            }
+            add(catalog, strip, 6);
         }
     }
 
@@ -197,24 +408,21 @@ public final class HomeView extends LinearLayout {
         return new View(getContext()) {
             private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas canvas) {
-                float cell = getWidth() / 9f;
+                int side = game.size;
+                float cell = getWidth() / (float) side;
+                boolean killer = game.variant == 3;
+                pen.setStyle(Paint.Style.FILL);
                 pen.setTypeface(digits);
                 pen.setTextAlign(Paint.Align.CENTER);
-                pen.setTextSize(cell * 0.76f);
-                for (int n = 0; n <= 9; n++) {
-                    pen.setColor(n % 3 == 0 ? muted : line);
-                    pen.setStrokeWidth(n % 3 == 0 ? dp(1) : 1);
-                    float at = Math.max(0.5f, Math.min(getWidth() - 0.5f, n * cell));
-                    canvas.drawLine(0, at, getWidth(), at, pen);
-                    canvas.drawLine(at, 0, at, getWidth(), pen);
-                }
+                pen.setTextSize(cell * (killer ? 0.58f : 0.76f));
                 float offset = (pen.ascent() + pen.descent()) / 2;
-                for (int i = 0; i < 81; i++) {
+                for (int i = 0; i < side * side; i++) {
                     if (game.value(i) == 0) continue;
                     pen.setColor(game.given(i) ? ink : accent);
-                    canvas.drawText(Integer.toString(game.value(i)), (i % 9 + 0.5f) * cell,
-                            (i / 9 + 0.5f) * cell - offset, pen);
+                    canvas.drawText(Integer.toString(game.value(i)), (i % side + 0.5f) * cell,
+                            (i / side + (killer ? 0.57f : 0.5f)) * cell - offset, pen);
                 }
+                PlayView.drawGrid(canvas, pen, game, 0, 0, getWidth(), line, muted, 1f, dp(1));
             }
         };
     }
@@ -235,11 +443,13 @@ public final class HomeView extends LinearLayout {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 HistoryRow item = recycled == null ? new HistoryRow() : (HistoryRow) recycled;
                 Game g = getItem(position);
-                item.title.setText(levels[g.difficulty]);
+                item.title.setText(levels[g.difficulty] + " · " + boardName(g.size, g.variant));
                 item.progress.setText(g.complete() ? t("已完成", "Solved") : t("进度 ", "") + g.progress() + t("%", "% solved"));
                 item.details.setText(time(g.elapsedMillis) + "  ·  " + t("检查点 ", "Checkpoints ") + g.steps().size()
                         + "  ·  " + t("提示 ", "Hints ") + g.hints);
-                item.date.setText(date.format(new Date(g.startedAt)));
+                String source = g.libraryIndex == -1 ? "" : t("题库 第 " + (g.libraryIndex + 1) + " 题",
+                        "Library #" + (g.libraryIndex + 1)) + "  ·  ";
+                item.date.setText(source + date.format(new Date(g.startedAt)));
                 return item;
             }
         });
@@ -270,11 +480,16 @@ public final class HomeView extends LinearLayout {
 
     private void stats(LinearLayout page, List<Game> history) {
         add(page, heading(t("游戏统计", "Statistics")), 0);
-        int[] played = new int[levels.length], solved = new int[levels.length];
-        long[] times = new long[levels.length], best = new long[levels.length];
+        // Tiny boards and variant puzzles have distinct records even at the same difficulty.
+        int[] sides = {9, 6, 4, 9, 9, 9};
+        int[] rules = {0, 0, 0, 1, 2, 3};
+        int entries = sides.length * levels.length;
+        int[] played = new int[entries], solved = new int[entries];
+        long[] times = new long[entries], best = new long[entries];
         int complete = 0;
         for (Game game : history) {
-            int level = game.difficulty;
+            int type = game.variant > 0 ? game.variant + 2 : game.size == 9 ? 0 : game.size == 6 ? 1 : 2;
+            int level = type * levels.length + game.difficulty;
             played[level]++;
             if (!game.complete()) continue;
             complete++;
@@ -288,15 +503,28 @@ public final class HomeView extends LinearLayout {
         metric(totals, history.isEmpty() ? "—" : Math.round(100d * complete / history.size()) + "%",
                 t("完成率", "Solve rate"));
         add(page, totals, 24);
-        for (int i = 0; i < levels.length; i++) {
-            divider(page, 21);
-            LinearLayout line = row();
-            stretch(line, bold(levels[i], 17));
-            line.addView(text(solved[i] + " / " + played[i] + t(" 局完成", " solved"), 14, muted));
-            add(page, line, 17);
-            if (solved[i] > 0) {
-                add(page, text(t("最快 ", "Best ") + time(best[i]) + t("    平均 ", "    Average ")
-                        + time(times[i] / solved[i]), 14, muted), 8);
+        if (history.isEmpty()) {
+            add(page, text(t("完成一局，就能在这里看到用时和成绩。",
+                    "Finish a puzzle to see your records here."), 15, muted), 28);
+        }
+        for (int type = 0; type < sides.length; type++) {
+            boolean first = true;
+            for (int level = 0; level < levels.length; level++) {
+                int i = type * levels.length + level;
+                if (played[i] == 0) continue;
+                if (first) {
+                    divider(page, 21);
+                    add(page, bold(boardName(sides[type], rules[type]), 17), 17);
+                    first = false;
+                }
+                LinearLayout line = row();
+                stretch(line, text(levels[level], 15, ink));
+                line.addView(text(solved[i] + " / " + played[i] + t(" 局完成", " solved"), 14, muted));
+                add(page, line, 13);
+                if (solved[i] > 0) {
+                    add(page, text(t("最快 ", "Best ") + time(best[i]) + t("    平均 ", "    Average ")
+                            + time(times[i] / solved[i]), 14, muted), 8);
+                }
             }
         }
     }

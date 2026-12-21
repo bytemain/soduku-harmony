@@ -194,7 +194,7 @@ final class CheckpointDialog extends Dialog {
         if (step.parent < 0) return t("初始盘面", "Original puzzle");
         Game.Step previous = steps.get(step.parent);
         int count = 0, cell = 0;
-        for (int i = 0; i < 81; i++) {
+        for (int i = 0; i < game.size * game.size; i++) {
             if (step.value(i) != previous.value(i)) {
                 int digit = step.value(i);
                 return cellName(i) + (digit == 0 ? t("  擦除", "  Erased") : t("  填入 ", "  Entered ") + digit);
@@ -209,8 +209,8 @@ final class CheckpointDialog extends Dialog {
     }
 
     private String cellName(int cell) {
-        return t("第 " + (cell / 9 + 1) + " 行 " + (cell % 9 + 1) + " 列",
-                "R" + (cell / 9 + 1) + " C" + (cell % 9 + 1));
+        int row = cell / game.size + 1, column = cell % game.size + 1;
+        return t("第 " + row + " 行 " + column + " 列", "R" + row + " C" + column);
     }
 
     // A straight chain uses one rail. At forks, a child takes the next rail.
@@ -324,10 +324,13 @@ final class CheckpointDialog extends Dialog {
         @Override protected void onDraw(Canvas canvas) {
             Game.Step step = steps.get(selected);
             Game.Step prev = steps.get(Math.max(0, step.parent));
-            float unit = getWidth() / 9f;
+            int size = game.size;
+            float unit = getWidth() / (float) size;
+            int columns = size == 4 ? 2 : 3, rows = size / columns;
             pen.setStrokeWidth(1);
-            for (int i = 0; i < 81; i++) {
-                float x = (i % 9) * unit, y = (i / 9) * unit;
+            for (int i = 0; i < size * size; i++) {
+                float x = (i % size) * unit, y = (i / size) * unit;
+                float header = game.variant == 3 && game.cageStart(i) ? unit * 0.21f : 0;
                 if (step.value(i) != prev.value(i) || step.notes(i) != prev.notes(i)
                         || step.crossed(i) != prev.crossed(i)) {
                     pen.setColor(selectedBg);
@@ -335,26 +338,21 @@ final class CheckpointDialog extends Dialog {
                 }
                 pen.setColor(game.given(i) ? ink : accent);
                 if (step.value(i) != 0) {
-                    pen.setTextSize(unit * 0.76f);
+                    pen.setTextSize(unit * (game.variant == 3 ? 0.52f : 0.76f));
                     canvas.drawText(String.valueOf(step.value(i)), x + unit / 2,
-                            y + (unit - pen.ascent() - pen.descent()) / 2, pen);
+                            y + (unit + header) / 2 + pen.getTextSize() * 0.336f, pen);
                 } else {
-                    for (int n = 1; n <= 9; n++) {
+                    for (int n = 1; n <= size; n++) {
                         int bit = 1 << n;
                         if (((step.notes(i) | step.crossed(i)) & bit) == 0) continue;
-                        float cx = x + ((n - 1) % 3 + 0.5f) * unit / 3;
-                        float cy = y + ((n - 1) / 3 + 0.5f) * unit / 3;
+                        float cx = x + ((n - 1) % columns + 0.5f) * unit / columns;
+                        float cy = y + header + ((n - 1) / columns + 0.5f) * (unit - header) / rows;
                         if ((step.notes(i) & bit) != 0) canvas.drawCircle(cx, cy, unit / 13, pen);
                         else canvas.drawLine(cx - unit / 10, cy, cx + unit / 10, cy, pen);
                     }
                 }
             }
-            pen.setColor(muted);
-            for (int n = 0; n <= 9; n++) {
-                pen.setStrokeWidth(n % 3 == 0 ? dp(1) : 1);
-                canvas.drawLine(0, unit * n, getWidth(), unit * n, pen);
-                canvas.drawLine(unit * n, 0, unit * n, getHeight(), pen);
-            }
+            PlayView.drawGrid(canvas, pen, game, 0, 0, getWidth(), muted, muted, 1f, dp(1));
         }
     }
 

@@ -9,7 +9,7 @@ import static org.junit.Assert.*;
 
 public class GameTest {
     @Test public void allTemplatesAndTheirTransformsHaveExactlyOneMatchingSolution() {
-        for (int difficulty = 0; difficulty < 4; difficulty++) {
+        for (int difficulty = 0; difficulty < 5; difficulty++) {
             assertTrue(Puzzles.count(difficulty) > 0);
             for (int index = 0; index < Puzzles.count(difficulty); index++) {
                 assertUnique(Puzzles.template(difficulty, index));

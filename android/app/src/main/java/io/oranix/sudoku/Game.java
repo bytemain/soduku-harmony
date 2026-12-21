@@ -11,16 +11,18 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 
-/** A self-contained, offline classic Sudoku session. All cell indices are row-major. */
+/** A self-contained, offline Sudoku session. All cell indices are row-major. */
 public final class Game {
-    private static final int CELLS = 81;
-    private static final int DIGITS = 0x3fe; // Bit 1 through bit 9.
+    private final int cellCount, digits;
+    private final int[] regions, cages, sums, starts;
     private static final int NOTE_SHIFT = 4;
     private static final int CROSS_SHIFT = 14;
-    private static final int SAVE_VERSION = 2;
+    private static final int NOTE_MASK = 0x3fe; // Each packed field reserves bits for 1..9.
+    private static final int SAVE_VERSION = 3;
     private static final int MAX_LABEL = 80;
 
-    public final int difficulty;
+    public final int difficulty, size, variant, libraryIndex;
+    public boolean validate = true;
     public int selected = -1;
     public int errors, hints;
     public long elapsedMillis;
@@ -35,8 +37,8 @@ public final class Game {
         private int redo = -1;
 
         public int value(int cell) { return board[cell] & 15; }
-        public int notes(int cell) { return (board[cell] >>> NOTE_SHIFT) & DIGITS; }
-        public int crossed(int cell) { return (board[cell] >>> CROSS_SHIFT) & DIGITS; }
+        public int notes(int cell) { return (board[cell] >>> NOTE_SHIFT) & NOTE_MASK; }
+        public int crossed(int cell) { return (board[cell] >>> CROSS_SHIFT) & NOTE_MASK; }
 
         private Step(int id, int parent, int focus, int[] board, String label) {
             this.id = id;
@@ -52,21 +54,65 @@ public final class Game {
     private int cursor;
 
     public static Game create(int difficulty) {
-        if (difficulty < 0 || difficulty >= 4) throw new IllegalArgumentException("Unknown difficulty");
-        return new Game(difficulty, Puzzles.random(difficulty));
+        return create(difficulty, 9, 0);
     }
 
-    private Game(int difficulty, String puzzle) {
+    public static Game create(int difficulty, int size, int variant) {
+        checkRules(difficulty, size, variant);
+        String puzzle = size == 9 && variant == 0 ? Puzzles.random(difficulty)
+                : VariantPuzzles.random(size, variant, difficulty);
+        return new Game(difficulty, size, variant, -1, puzzle);
+    }
+
+    public static Game library(int difficulty, int index) {
+        checkRules(difficulty, 9, 0);
+        check(index >= 0 && index < Puzzles.count(difficulty));
+        return new Game(difficulty, 9, 0, index, Puzzles.template(difficulty, index));
+    }
+
+    public static Game imported(int difficulty, int size, String pair) {
+        return new Game(difficulty, size, 0, -1, pair);
+    }
+
+    private static void checkRules(int difficulty, int size, int variant) {
+        check(difficulty >= 0 && difficulty < 5);
+        check(size == 4 || size == 6 || size == 9);
+        check(variant >= 0 && variant <= 3 && (variant == 0 || size == 9));
+    }
+
+    Game(int difficulty, int size, int variant, int libraryIndex, String puzzle) {
+        checkRules(difficulty, size, variant);
+        this.cellCount = size * size;
+        this.digits = (2 << size) - 2;
         this.difficulty = difficulty;
+        this.size = size;
+        this.variant = variant;
+        this.libraryIndex = libraryIndex;
         this.puzzle = puzzle;
-        int[] initial = new int[CELLS];
-        for (int i = 0; i < CELLS; i++) {
+        check(puzzle != null && puzzle.length() == cellCount * (variant == 3 ? 3 : 2));
+        check(libraryIndex == -1 || (size == 9 && variant == 0 && libraryIndex >= 0
+                && libraryIndex < Puzzles.count(difficulty)
+                && Puzzles.template(difficulty, libraryIndex).equals(puzzle)));
+        regions = new int[cellCount];
+        cages = new int[cellCount];
+        sums = new int[cellCount];
+        starts = new int[cellCount];
+        Arrays.fill(cages, -1);
+        int rows = size == 9 ? 3 : 2, cols = size / rows;
+        for (int i = 0; i < cellCount; i++) {
+            regions[i] = variant == 2 ? VariantPuzzles.JIGSAW.charAt(i) - '0'
+                    : i / size / rows * rows + i % size / cols;
+        }
+        if (variant == 3) loadCages();
+        check(validPuzzle());
+        int[] initial = new int[cellCount];
+        for (int i = 0; i < cellCount; i++) {
             if (given(i)) initial[i] = answer(i);
         }
         history.add(new Step(0, -1, -1, initial, ""));
     }
 
-    private int answer(int i) { return puzzle.charAt(CELLS + i) - '0'; }
+    int answer(int i) { return puzzle.charAt(cellCount + i) - '0'; }
     private Step current() { return history.get(cursor); }
     private int[] board() { return current().board; }
     public int currentId() { return cursor; }
@@ -76,17 +122,31 @@ public final class Game {
     public int notes(int i) { return current().notes(i); }
     public int crossed(int i) { return current().crossed(i); }
     public boolean wrong(int i) { return value(i) != 0 && value(i) != answer(i); }
+    public boolean flagged(int cell) { return flagged(cell, board()); }
+
+    private boolean flagged(int cell, int[] board) {
+        int digit = board[cell] & 15;
+        if (digit == 0) return false;
+        if (validate) return digit != answer(cell);
+        for (int i = 0; i < cellCount; i++) {
+            if (i != cell && peers(i, cell) && (board[i] & 15) == digit) return true;
+        }
+        if (variant != 3) return false;
+        // Existing digits in a cage can make the remaining total unreachable even
+        // without any duplicate. Treat the value under review as an empty cell.
+        return (candidates(cell, board) & (1 << digit)) == 0;
+    }
     public boolean canUndo() { return cursor != 0; }
     public boolean canRedo() { return current().redo >= 0; }
 
     public boolean complete() {
-        for (int i = 0; i < CELLS; i++) if (value(i) != answer(i)) return false;
+        for (int i = 0; i < cellCount; i++) if (value(i) != answer(i)) return false;
         return true;
     }
 
     public int progress() {
         int solved = 0, blanks = 0;
-        for (int i = 0; i < CELLS; i++) {
+        for (int i = 0; i < cellCount; i++) {
             if (given(i)) continue;
             blanks++;
             if (value(i) == answer(i)) solved++;
@@ -95,39 +155,115 @@ public final class Game {
     }
 
     public int remaining(int digit) {
-        int left = 9;
-        for (int i = 0; i < CELLS; i++) if (value(i) == digit) left--;
+        if (digit < 1 || digit > size) return 0;
+        int left = size;
+        for (int i = 0; i < cellCount; i++) if (value(i) == digit) left--;
         return Math.max(0, left);
     }
 
     private boolean editable() {
-        return selected >= 0 && selected < CELLS && !given(selected) && !complete();
+        return selected >= 0 && selected < cellCount && !given(selected) && !complete();
     }
 
-    private static boolean peers(int a, int b) {
-        return a / 9 == b / 9 || a % 9 == b % 9 || (a / 27 == b / 27 && a % 9 / 3 == b % 9 / 3);
+    public int region(int cell) { return regions[cell]; }
+    public int cage(int cell) { return cages[cell]; }
+    public int cageSum(int cell) { return variant == 3 ? sums[cages[cell]] : 0; }
+    public boolean cageStart(int cell) { return variant == 3 && starts[cages[cell]] == cell; }
+
+    // Cage IDs follow reading order even after rotating or reflecting a puzzle.
+    private void loadCages() {
+        String labels = puzzle.substring(2 * cellCount);
+        int[] lengths = new int[cellCount];
+        int count = 0;
+        for (int i = 0; i < cellCount; i++) {
+            char label = labels.charAt(i);
+            check((label >= 'a' && label <= 'z') || (label >= 'A' && label <= 'Z'));
+            int first = labels.indexOf(label);
+            if (first == i) starts[count++] = i;
+            int id = cages[i] = first == i ? count - 1 : cages[first];
+            lengths[id]++;
+            sums[id] += answer(i);
+        }
+        for (int id = 0; id < count; id++) {
+            check(lengths[id] >= 2 && lengths[id] <= 5);
+            check(connected(starts[id], new boolean[cellCount]) == lengths[id]);
+        }
     }
 
-    private int candidates(int index) {
-        int mask = DIGITS;
-        for (int i = 0; i < CELLS; i++) if (peers(i, index)) mask &= ~(1 << value(i));
-        return mask;
+    private int connected(int cell, boolean[] seen) {
+        if (seen[cell]) return 0;
+        seen[cell] = true;
+        int count = 1;
+        for (int step : new int[]{-size, size, -1, 1}) {
+            int next = cell + step;
+            if (next >= 0 && next < cellCount && cages[next] == cages[cell]
+                    && (Math.abs(step) == size || next / size == cell / size)) {
+                count += connected(next, seen);
+            }
+        }
+        return count;
+    }
+
+    public boolean peers(int a, int b) {
+        int ar = a / size, ac = a % size, br = b / size, bc = b % size;
+        if (ar == br || ac == bc || regions[a] == regions[b]) return true;
+        if (variant == 3 && cages[a] == cages[b]) return true;
+        return variant == 1 && ((ar == ac && br == bc)
+                || (ar + ac == size - 1 && br + bc == size - 1));
+    }
+
+    public int candidates(int index) {
+        return candidates(index, board());
+    }
+
+    private int candidates(int index, int[] board) {
+        int mask = digits, sum = cageSum(index), unused = digits, blanks = 0;
+        for (int i = 0; i < cellCount; i++) {
+            int digit = i == index ? 0 : board[i] & 15;
+            if (peers(i, index)) mask &= ~(1 << digit);
+            if (variant == 3 && cages[index] == cages[i]) {
+                if (digit == 0) blanks++;
+                else {
+                    int bit = 1 << digit;
+                    if ((unused & bit) == 0) return 0;
+                    unused &= ~bit;
+                    sum -= digit;
+                }
+            }
+        }
+        if (variant != 3) return mask;
+        // At most 511 subsets of nine digits. Keep only distinct-digit combinations
+        // matching both the remaining sum and number of empty cells.
+        int possible = 0;
+        for (int set = unused; set != 0; set = (set - 1) & unused) {
+            if (Integer.bitCount(set) != blanks) continue;
+            int total = 0;
+            for (int bits = set; bits != 0; bits &= bits - 1) total += Integer.numberOfTrailingZeros(bits);
+            if (total == sum) possible |= set;
+        }
+        return mask & possible;
     }
 
     // Charge wrong entries once per new move. Undo, redo and checkpoint navigation
     // change the board, never the elapsed time or the session's error/hint totals.
     public void put(int digit) {
-        if (!editable() || digit < 1 || digit > 9) return;
+        if (!editable() || digit < 1 || digit > size) return;
         if (value(selected) == digit) {
             erase();
             return;
         }
         int[] next = board().clone();
         next[selected] = digit;
-        if (digit != answer(selected)) errors++;
+        if (flagged(selected, next)) errors++;
         int bit = 1 << digit;
         int clear = ~((bit << NOTE_SHIFT) | (bit << CROSS_SHIFT));
-        for (int i = 0; i < CELLS; i++) if (peers(i, selected)) next[i] &= clear;
+        for (int i = 0; i < cellCount; i++) {
+            if (peers(i, selected)) next[i] &= clear;
+            if (variant == 3 && cages[i] == cages[selected] && next[i] > 15) {
+                int allowed = candidates(i, next);
+                next[i] &= (allowed << NOTE_SHIFT) | (allowed << CROSS_SHIFT);
+            }
+        }
         record(next);
     }
 
@@ -136,7 +272,7 @@ public final class Game {
     public void clearNote(int digit) { mark(digit, 0); }
 
     private void mark(int digit, int shift) {
-        if (!editable() || digit < 1 || digit > 9) return;
+        if (!editable() || digit < 1 || digit > size) return;
         if (value(selected) != 0 && shift != NOTE_SHIFT) return;
         int[] next = board().clone();
         int bit = 1 << digit;
@@ -156,7 +292,7 @@ public final class Game {
     public void autoNotes() {
         if (complete()) return;
         int[] next = board().clone();
-        for (int i = 0; i < CELLS; i++) {
+        for (int i = 0; i < cellCount; i++) {
             if (value(i) == 0) next[i] = candidates(i) << NOTE_SHIFT;
         }
         record(next);
@@ -165,7 +301,7 @@ public final class Game {
     public void hint() {
         if (complete()) return;
         int target = -1;
-        for (int i = 0; i < CELLS; i++) {
+        for (int i = 0; i < cellCount; i++) {
             if (wrong(i)) {
                 target = i;
                 break;
@@ -174,7 +310,7 @@ public final class Game {
         if (target == -1 && editable() && value(selected) == 0) target = selected;
         if (target == -1) {
             int fewest = 10;
-            for (int i = 0; i < CELLS; i++) {
+            for (int i = 0; i < cellCount; i++) {
                 if (value(i) != 0) continue;
                 int count = Integer.bitCount(candidates(i));
                 if (count < fewest) {
@@ -233,7 +369,7 @@ public final class Game {
 
     /** A fresh attempt cannot reuse moves from the previous attempt with a reset clock. */
     public Game newAttempt() {
-        Game next = new Game(difficulty, puzzle);
+        Game next = new Game(difficulty, size, variant, libraryIndex, puzzle);
         if (next.startedAt == startedAt) next.startedAt++;
         return next;
     }
@@ -245,6 +381,9 @@ public final class Game {
         try (DataOutputStream out = new DataOutputStream(bytes)) {
             out.writeByte(SAVE_VERSION);
             out.writeByte(difficulty);
+            out.writeByte(size);
+            out.writeByte(variant);
+            out.writeInt(libraryIndex);
             out.writeUTF(puzzle);
             out.writeLong(startedAt);
             out.writeLong(elapsedMillis);
@@ -260,9 +399,9 @@ public final class Game {
                 out.writeUTF(step.label);
                 int[] before = step.id == 0 ? step.board : history.get(step.parent).board;
                 int changes = 0;
-                for (int i = 0; i < CELLS; i++) if (before[i] != step.board[i]) changes++;
+                for (int i = 0; i < cellCount; i++) if (before[i] != step.board[i]) changes++;
                 out.writeByte(changes);
-                for (int i = 0; i < CELLS; i++) {
+                for (int i = 0; i < cellCount; i++) {
                     if (before[i] == step.board[i]) continue;
                     out.writeByte(i);
                     out.writeInt(step.board[i]);
@@ -279,11 +418,13 @@ public final class Game {
         byte[] bytes = Base64.getDecoder().decode(saved);
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             int version = in.readUnsignedByte();
-            check(version == 1 || version == SAVE_VERSION);
+            check(version >= 1 && version <= SAVE_VERSION);
             int difficulty = in.readUnsignedByte();
-            String puzzle = in.readUTF();
-            check(difficulty < 4 && validPuzzle(puzzle));
-            Game game = new Game(difficulty, puzzle);
+            int side = version >= 3 ? in.readUnsignedByte() : 9;
+            int variant = version >= 3 ? in.readUnsignedByte() : 0;
+            int library = version >= 3 ? in.readInt() : -1;
+            Game game = new Game(difficulty, side, variant, library, in.readUTF());
+            int cellCount = game.cellCount;
             game.startedAt = in.readLong();
             game.elapsedMillis = in.readLong();
             if (version == 1) game.elapsedMillis *= 1000;
@@ -293,22 +434,22 @@ public final class Game {
             game.cursor = in.readInt();
             int size = in.readInt();
             check(game.startedAt >= 0 && game.elapsedMillis >= 0 && game.errors >= 0 && game.hints >= 0);
-            check(game.selected >= -1 && game.selected < CELLS && game.cursor >= 0 && game.cursor < size);
+            check(game.selected >= -1 && game.selected < cellCount && game.cursor >= 0 && game.cursor < size);
             for (int id = 0; id < size; id++) {
                 int parent = in.readInt(), redo = in.readInt(), focus = in.readByte();
                 String label = in.readUTF();
                 check(id == 0 ? parent == -1 : parent >= 0 && parent < id);
                 check(redo == -1 || (redo > id && redo < size));
-                check(focus >= -1 && focus < CELLS && label.length() <= MAX_LABEL * 2);
+                check(focus >= -1 && focus < cellCount && label.length() <= MAX_LABEL * 2);
                 int[] board = game.history.get(id == 0 ? 0 : parent).board.clone();
                 int changes = in.readUnsignedByte();
-                check(id == 0 ? changes == 0 : changes > 0 && changes <= CELLS);
+                check(id == 0 ? changes == 0 : changes > 0 && changes <= cellCount);
                 int previousIndex = -1;
                 for (int j = 0; j < changes; j++) {
                     int index = in.readUnsignedByte();
                     int cell = in.readInt();
-                    check(index > previousIndex && index < CELLS && !game.given(index));
-                    check(validCell(cell));
+                    check(index > previousIndex && index < cellCount && !game.given(index));
+                    check(game.validCell(cell));
                     board[index] = cell;
                     previousIndex = index;
                 }
@@ -327,27 +468,25 @@ public final class Game {
         }
     }
 
-    private static boolean validCell(int cell) {
-        if (cell >= 0 && cell <= 9) return true;
-        int notes = (cell >>> NOTE_SHIFT) & DIGITS;
-        int crossed = (cell >>> CROSS_SHIFT) & DIGITS;
+    private boolean validCell(int cell) {
+        if (cell >= 0 && cell <= size) return true;
+        int notes = (cell >>> NOTE_SHIFT) & digits;
+        int crossed = (cell >>> CROSS_SHIFT) & digits;
         return (notes & crossed) == 0 && cell == ((notes << NOTE_SHIFT) | (crossed << CROSS_SHIFT));
     }
 
-    private static boolean validPuzzle(String pair) {
-        if (pair.length() != 2 * CELLS || pair.indexOf('.') < 0) return false;
-        int[] rows = new int[9], cols = new int[9], boxes = new int[9];
-        for (int i = 0; i < CELLS; i++) {
-            int row = i / 9, col = i % 9, box = row / 3 * 3 + col / 3;
-            char d = pair.charAt(CELLS + i);
-            if (d < '1' || d > '9' || (pair.charAt(i) != '.' && pair.charAt(i) != d)) return false;
-            int mask = 1 << (d - '0');
-            if (((rows[row] | cols[col] | boxes[box]) & mask) != 0) return false;
-            rows[row] |= mask;
-            cols[col] |= mask;
-            boxes[box] |= mask;
+    private boolean validPuzzle() {
+        boolean blank = false;
+        for (int i = 0; i < cellCount; i++) {
+            int d = answer(i);
+            if (d < 1 || d > size) return false;
+            if (!given(i)) blank = true;
+            else if (puzzle.charAt(i) != '0' + d) return false;
+            for (int j = 0; j < i; j++) {
+                if (answer(j) == d && peers(i, j)) return false;
+            }
         }
-        return true;
+        return blank;
     }
 
     private static void check(boolean valid) {
