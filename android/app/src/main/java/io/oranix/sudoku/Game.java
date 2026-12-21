@@ -18,7 +18,8 @@ public final class Game {
     private static final int NOTE_SHIFT = 4;
     private static final int CROSS_SHIFT = 14;
     private static final int NOTE_MASK = 0x3fe; // Each packed field reserves bits for 1..9.
-    private static final int SAVE_VERSION = 3;
+    private static final int SAVE_VERSION = 4;
+    private boolean practice;
     private static final int MAX_LABEL = 80;
 
     public final int difficulty, size, variant, libraryIndex;
@@ -116,6 +117,7 @@ public final class Game {
     private Step current() { return history.get(cursor); }
     private int[] board() { return current().board; }
     public int currentId() { return cursor; }
+    public boolean isPractice() { return practice; }
     public List<Step> steps() { return Collections.unmodifiableList(history); }
     public boolean given(int i) { return puzzle.charAt(i) != '.'; }
     public int value(int i) { return current().value(i); }
@@ -370,7 +372,28 @@ public final class Game {
     /** A fresh attempt cannot reuse moves from the previous attempt with a reset clock. */
     public Game newAttempt() {
         Game next = new Game(difficulty, size, variant, libraryIndex, puzzle);
+        next.practice = practice;
         if (next.startedAt == startedAt) next.startedAt++;
+        return next;
+    }
+
+    /** Copy just the selected path. Never transfer a later solution through redo. */
+    public Game forkPractice(int id) {
+        check(id >= 0 && id < history.size());
+        Game next = newAttempt();
+        next.practice = true;
+        next.validate = validate;
+        ArrayList<Step> path = new ArrayList<>();
+        for (int i = id; i >= 0; i = history.get(i).parent) path.add(history.get(i));
+        Collections.reverse(path);
+        next.history.clear();
+        for (int i = 0; i < path.size(); i++) {
+            Step original = path.get(i);
+            Step copy = new Step(i, i - 1, original.focus, original.board, original.label);
+            if (i + 1 < path.size()) copy.redo = i + 1;
+            next.history.add(copy);
+        }
+        next.restore(path.size() - 1);
         return next;
     }
 
@@ -384,6 +407,7 @@ public final class Game {
             out.writeByte(size);
             out.writeByte(variant);
             out.writeInt(libraryIndex);
+            out.writeBoolean(practice);
             out.writeUTF(puzzle);
             out.writeLong(startedAt);
             out.writeLong(elapsedMillis);
@@ -423,7 +447,9 @@ public final class Game {
             int side = version >= 3 ? in.readUnsignedByte() : 9;
             int variant = version >= 3 ? in.readUnsignedByte() : 0;
             int library = version >= 3 ? in.readInt() : -1;
+            boolean practice = version >= 4 && in.readBoolean();
             Game game = new Game(difficulty, side, variant, library, in.readUTF());
+            game.practice = practice;
             int cellCount = game.cellCount;
             game.startedAt = in.readLong();
             game.elapsedMillis = in.readLong();

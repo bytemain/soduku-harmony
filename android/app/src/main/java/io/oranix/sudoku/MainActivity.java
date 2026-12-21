@@ -163,13 +163,13 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         String[] levels = english ? new String[]{"Easy", "Medium", "Hard", "Expert", "Evil"}
                 : new String[]{"简单", "中等", "困难", "专家", "地狱"};
         TextView level = text(levels[game.difficulty], 14);
-        if (game.size != 9 || game.variant != 0) {
+        if (game.isPractice() || game.size != 9 || game.variant != 0) {
             String[] modes = english ? new String[]{"", "Diagonal", "Jigsaw", "Killer"}
                     : new String[]{"", "对角线", "锯齿", "杀手"};
             level.setSingleLine(false);
             level.setMaxLines(2);
-            level.setText(levels[game.difficulty] + "\n" + (game.variant == 0
-                    ? game.size + "×" + game.size : modes[game.variant]));
+            String mode = game.variant == 0 ? game.size + "×" + game.size : modes[game.variant];
+            level.setText((game.isPractice() ? t("试验分支", "Practice") : levels[game.difficulty]) + "\n" + mode);
             level.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         }
         level.setTextColor(dark ? 0xff9ad7c3 : 0xff12685f);
@@ -505,7 +505,8 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     }
 
     private void congratulations() {
-        show("finished", builder().setTitle(t("解出来了", "Puzzle solved"))
+        show("finished", builder().setTitle(game.isPractice()
+                        ? t("试走完成 · 未计入成绩", "Practice complete · Unscored") : t("解出来了", "Puzzle solved"))
                 .setMessage(time() + "     " + t("错误 ", "Mistakes ") + game.errors + "     " + t("提示 ", "Hints ") + game.hints)
                 .setPositiveButton(t("再来一局", "Play again"), (d, w) -> start(Game.create(game.difficulty, game.size, game.variant)))
                 .setNeutralButton(t("回看棋盘", "Review"), null)
@@ -549,6 +550,10 @@ public final class MainActivity extends Activity implements HomeView.Listener {
         dialog = CheckpointDialog.show(this, game, english, dark, () -> {
             store.save(game);
             render();
+        }, fork -> {
+            resume(fork);
+            Toast.makeText(this, t("已保留原局，试验分支不计入成绩。",
+                    "Your original puzzle is saved. Practice does not affect your stats."), Toast.LENGTH_SHORT).show();
         }, () -> {
             dialog = null;
             overlay = "";

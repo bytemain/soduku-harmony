@@ -4,7 +4,7 @@ package io.oranix.sudoku;
 final class PlayLayout {
     final boolean split;
     final int height, boardX, boardY, boardSize, gutter, toolsX, toolsY, toolsWidth, toolsHeight;
-    final int toolColumns, padX, padY, keySize, keyGap;
+    final int toolColumns, padX, padY, keySize, keyHeight, keyGap;
     final int gridSize, keyColumns, keyRows;
     private final float density;
 
@@ -15,17 +15,19 @@ final class PlayLayout {
     PlayLayout(int width, int viewportHeight, float density, boolean leftHand, boolean coordinates, int size) {
         this.density = density;
         gridSize = size;
-        keyColumns = size == 4 ? 2 : 3;
-        keyRows = size / keyColumns;
         int margin = Math.min(dp(8), width / 8);
         int available = width - 2 * margin;
         int edge = dp(2);
         int gap = dp(8);
-        keyGap = dp(4);
+        split = (width >= dp(528) && width >= viewportHeight) || width >= dp(856);
+        boolean smallPortrait = !split && size != 9;
+        boolean singleRow = smallPortrait && available >= dp(48 * size);
+        keyColumns = singleRow ? size : (size == 4 ? 2 : 3);
+        keyRows = size / keyColumns;
+        keyGap = smallPortrait ? 0 : dp(4);
         int xGaps = (keyColumns - 1) * keyGap;
         int yGaps = (keyRows - 1) * keyGap;
         gutter = coordinates ? dp(18) : 0;
-        split = (width >= dp(528) && width >= viewportHeight) || width >= dp(856);
         if (split) {
             // On a short display stack the tools above the digits, so a swipe never covers the grid.
             toolColumns = 6;
@@ -38,6 +40,7 @@ final class PlayLayout {
             int byWidth = (toolsWidth - xGaps) / keyColumns;
             int byHeight = (viewportHeight - toolsHeight - gap - 2 * edge - yGaps) / keyRows;
             keySize = Math.max(dp(48), Math.min(dp(keyRows == 3 ? 92 : 108), Math.min(byWidth, byHeight)));
+            keyHeight = keySize;
             int controlsHeight = toolsHeight + gap + padHeight();
             height = Math.max(viewportHeight, Math.max(frame, controlsHeight) + 2 * edge);
             boardX = (leftHand ? width - margin - columnWidth : margin) + (columnWidth - frame) / 2 + gutter;
@@ -46,19 +49,37 @@ final class PlayLayout {
             toolsY = height - edge - controlsHeight;
             padX = toolsX + (toolsWidth - padSize()) / 2;
             padY = toolsY + toolsHeight + gap;
+        } else if (smallPortrait) {
+            // A small puzzle uses full touch slots with the visual gap drawn inside each key.
+            toolColumns = 6;
+            toolsWidth = available;
+            toolsHeight = dp(48);
+            keyHeight = dp(singleRow ? 64 : 54);
+            int controlsHeight = toolsHeight + dp(6) + padHeight();
+            int room = viewportHeight - 2 * edge - gap - controlsHeight;
+            int frame = Math.min(Math.min(available, dp(560)), Math.max(dp(240), room));
+            boardSize = Math.max(1, frame - gutter);
+            height = Math.max(viewportHeight, frame + controlsHeight + gap + 2 * edge);
+            boardX = (width - frame) / 2 + gutter;
+            toolsX = margin;
+            toolsY = height - edge - controlsHeight;
+            boardY = toolsY - gap - boardSize;
+            keySize = (singleRow ? available : Math.min(available, Math.max(frame, dp(48 * keyColumns)))) / keyColumns;
+            padX = (width - padSize()) / 2;
+            padY = toolsY + toolsHeight + dp(6);
         } else {
             int rail = Math.max(dp(92), Math.min(dp(112), available * 28 / 100));
-            // A two-row pad still needs room for three rows of adjacent tools.
-            int minKey = Math.max(dp(48), (dp(132) - yGaps + keyRows - 1) / keyRows);
+            int minKey = dp(48);
             boolean stacked = available < rail + gap + keyColumns * minKey + xGaps;
             toolColumns = stacked ? 3 : 2;
             int toolStrip = stacked ? 0 : rail + gap;
             int room = viewportHeight - 2 * edge - gap;
-            int maxPad = Math.min(dp(size == 4 ? 244 : 296), available - toolStrip);
+            int maxPad = Math.min(dp(296), available - toolStrip);
             int byWidth = (maxPad - xGaps) / keyColumns;
             int byRoom = (room - (stacked ? dp(96) + gap : toolStrip) - gutter - xGaps - yGaps)
                     / (keyColumns + keyRows);
-            keySize = Math.max(1, Math.min(byWidth, Math.max(stacked ? dp(48) : minKey, byRoom)));
+            keySize = Math.max(1, Math.min(byWidth, Math.max(minKey, byRoom)));
+            keyHeight = keySize;
             toolsWidth = stacked ? padSize() : rail;
             toolsHeight = stacked ? dp(96) : padHeight();
             int controlsHeight = padHeight() + (stacked ? toolsHeight + gap : 0);
@@ -77,7 +98,7 @@ final class PlayLayout {
 
     private int dp(int value) { return Math.round(value * density); }
     int padSize() { return keyColumns * (keySize + keyGap) - keyGap; }
-    int padHeight() { return keyRows * (keySize + keyGap) - keyGap; }
+    int padHeight() { return keyRows * (keyHeight + keyGap) - keyGap; }
     int cellEdge(int index) { return Math.round((float) boardSize * index / gridSize); }
     int toolEdge(int index) { return toolsWidth * index / toolColumns; }
     int toolRowEdge(int index) { return toolsHeight * index / (6 / toolColumns); }

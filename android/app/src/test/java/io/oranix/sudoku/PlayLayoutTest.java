@@ -72,7 +72,25 @@ public class PlayLayoutTest {
         }
     }
 
-    @Test public void smallerBoardsKeepSquareKeysAndMatchTheNumberOfDigits() {
+    @Test public void smallPortraitKeypadsWrapOnlyBelowFortyEightDpPerDigit() {
+        for (int size : new int[]{4, 6}) {
+            for (float density : new float[]{1f, 1.5f, 2.625f, 3.5f}) {
+                int threshold = Math.round((16 + 48 * size) * density);
+                int height = Math.round(540 * density);
+                PlayLayout one = new PlayLayout(threshold, height, density, false, false, size);
+                PlayLayout two = new PlayLayout(threshold - 1, height, density, false, false, size);
+                assertEquals(size, one.keyColumns);
+                assertEquals(1, one.keyRows);
+                assertEquals(Math.round(48 * density), one.keySize);
+                assertEquals(Math.round(64 * density), one.keyHeight);
+                assertEquals(size / 2, two.keyColumns);
+                assertEquals(2, two.keyRows);
+                assertEquals(Math.round(54 * density), two.keyHeight);
+            }
+        }
+    }
+
+    @Test public void keypadMatchesTheNumberOfDigitsAndStaysInsideWindow() {
         for (int size : new int[]{4, 6, 9}) {
             for (int[] dp : new int[][]{{232, 420}, {320, 540}, {393, 750}, {528, 250}, {864, 420}}) {
                 for (float density : new float[]{1, 2.625f, 3.5f}) {
@@ -80,10 +98,20 @@ public class PlayLayoutTest {
                     for (boolean left : new boolean[]{false, true}) {
                         PlayLayout p = new PlayLayout(width, height, density, left, true, size);
                         assertEquals(size, p.keyColumns * p.keyRows);
-                        assertEquals(size == 4 ? 2 : 3, p.keyColumns);
+                        boolean smallPortrait = size != 9 && !p.split;
+                        if (smallPortrait) {
+                            assertEquals(dp[0] - 16 >= 48 * size ? 1 : 2, p.keyRows);
+                            assertEquals(6, p.toolColumns);
+                            assertEquals(Math.round(48 * density), p.toolsHeight);
+                            assertEquals(Math.round(8 * density), p.toolsY - p.boardY - p.boardSize);
+                            assertEquals((width - p.padSize()) / 2, p.padX);
+                        } else {
+                            assertEquals(size == 4 ? 2 : 3, p.keyColumns);
+                            assertEquals(p.keySize, p.keyHeight);
+                        }
                         assertEquals(p.boardSize, p.cellEdge(size));
                         assertEquals(p.keyColumns * p.keySize + (p.keyColumns - 1) * p.keyGap, p.padSize());
-                        assertEquals(p.keyRows * p.keySize + (p.keyRows - 1) * p.keyGap, p.padHeight());
+                        assertEquals(p.keyRows * p.keyHeight + (p.keyRows - 1) * p.keyGap, p.padHeight());
                         assertEquals(p.height - Math.round(2 * density), p.padY + p.padHeight());
                         assertTrue(p.keySize >= Math.floor(48 * density) - 1);
                         assertTrue(p.padX >= 0 && p.padX + p.padSize() <= width);
@@ -96,7 +124,7 @@ public class PlayLayoutTest {
                             assertEquals(Math.round(8 * density), p.padY - p.boardY - p.boardSize);
                             assertTrue(left ? p.padX + p.padSize() < p.toolsX : p.toolsX + p.toolsWidth < p.padX);
                         } else {
-                            assertEquals(Math.round(8 * density), p.padY - p.toolsY - p.toolsHeight);
+                            assertEquals(Math.round((smallPortrait ? 6 : 8) * density), p.padY - p.toolsY - p.toolsHeight);
                         }
                     }
                 }

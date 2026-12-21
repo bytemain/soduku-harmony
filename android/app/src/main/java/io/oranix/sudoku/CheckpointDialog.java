@@ -30,12 +30,12 @@ import java.util.List;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
-/** Selection previews immutable snapshots. Only an explicit restore moves the live cursor. */
+/** Preview checkpoints without moving the live cursor. Older steps open a practice fork. */
 final class CheckpointDialog extends Dialog {
     private final Game game;
     private final List<Game.Step> steps;
     private final Runnable onChange;
-    private final boolean english, completed;
+    private final boolean english;
     private final int paper, ink, muted, accent, selectedBg;
     private final List<Track> tracks = new ArrayList<>();
     private final int[] children;
@@ -47,8 +47,8 @@ final class CheckpointDialog extends Dialog {
     private int selected, currentPosition;
 
     static Dialog show(Activity activity, Game game, boolean english, boolean dark,
-                       Runnable onChange, Runnable onDismiss) {
-        CheckpointDialog dialog = new CheckpointDialog(activity, game, english, dark, onChange);
+                       Runnable onChange, java.util.function.Consumer<Game> onFork, Runnable onDismiss) {
+        CheckpointDialog dialog = new CheckpointDialog(activity, game, english, dark, onChange, onFork);
         dialog.setOnDismissListener(ignored -> {
             if (dialog.editor != null) dialog.editor.dismiss();
             onDismiss.run();
@@ -58,14 +58,14 @@ final class CheckpointDialog extends Dialog {
         return dialog;
     }
 
-    private CheckpointDialog(Activity activity, Game game, boolean english, boolean dark, Runnable change) {
+    private CheckpointDialog(Activity activity, Game game, boolean english, boolean dark,
+                             Runnable change, java.util.function.Consumer<Game> onFork) {
         super(activity, dark ? android.R.style.Theme_Material_Dialog_Alert
                              : android.R.style.Theme_Material_Light_Dialog_Alert);
         this.game = game;
         this.steps = game.steps();
         this.english = english;
         this.onChange = change;
-        completed = game.complete();
         paper = dark ? 0xff142723 : 0xfff8f7f1;
         ink = dark ? 0xfff4f3e8 : 0xff153e39;
         muted = dark ? 0xffaac0b4 : 0xff5e716b;
@@ -138,9 +138,8 @@ final class CheckpointDialog extends Dialog {
         apply = button("");
         apply.setOnClickListener(v -> {
             if (selected == game.currentId()) editName();
-            else if (!completed && !game.complete()) {
-                game.restore(selected);
-                onChange.run();
+            else {
+                onFork.accept(game.forkPractice(selected));
                 dismiss();
             }
         });
@@ -182,8 +181,7 @@ final class CheckpointDialog extends Dialog {
         board.invalidate();
         list.invalidateViews();
         boolean here = id == game.currentId();
-        apply.setVisibility(completed && !here ? View.GONE : View.VISIBLE);
-        apply.setText(here ? t("命名当前步", "Name this step") : t("从这里继续", "Restore step"));
+        apply.setText(here ? t("命名当前步", "Name this step") : t("从这里试走", "Practice from here"));
     }
 
     private String stepName(int id) {

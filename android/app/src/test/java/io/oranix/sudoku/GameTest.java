@@ -8,6 +8,46 @@ import java.util.Base64;
 import static org.junit.Assert.*;
 
 public class GameTest {
+    @Test public void practiceFromSolvedLibraryGamePreservesOnlyItsChosenPath() {
+        Game original = Game.library(0, 0);
+        int cell = 0;
+        while (original.given(cell)) cell++;
+        original.selected = cell;
+        original.put(original.answer(cell));
+        original.undo();
+        original.note(3);
+        original.rename("test");
+        int fork = original.currentId();
+        original.elapsedMillis = 12345;
+        original.errors = 1;
+        original.hints = 2;
+        for (int i = 0; i < 81; i++) {
+            if (original.given(i)) continue;
+            original.selected = i;
+            original.put(original.answer(i));
+        }
+        assertTrue(original.complete());
+        String before = original.serialize();
+        Game trial = Game.deserialize(original.forkPractice(fork).serialize());
+        assertTrue(trial.isPractice());
+        assertTrue(trial.newAttempt().isPractice());
+        assertFalse(original.isPractice());
+        assertNotEquals(original.startedAt, trial.startedAt);
+        assertEquals(0, trial.errors + trial.hints + trial.elapsedMillis);
+        assertFalse(trial.complete());
+        assertFalse(trial.canRedo());
+        assertEquals(2, trial.steps().size());
+        assertEquals("test", trial.steps().get(1).label);
+        assertEquals(1 << 3, trial.notes(cell));
+        trial.undo();
+        trial.redo();
+        trial.rename("test 2");
+        trial.put(trial.answer(cell));
+        assertEquals(before, original.serialize());
+        assertTrue(original.forkPractice(0).isPractice());
+        assertTrue(original.forkPractice(0).steps().size() == 1);
+    }
+
     @Test public void allTemplatesAndTheirTransformsHaveExactlyOneMatchingSolution() {
         for (int difficulty = 0; difficulty < 5; difficulty++) {
             assertTrue(Puzzles.count(difficulty) > 0);

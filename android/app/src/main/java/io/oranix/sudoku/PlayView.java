@@ -273,9 +273,8 @@ public final class PlayView extends ScrollView {
                         p.toolEdge(col + 1) - p.toolEdge(col), toolHeight, placing);
             }
             for (int i = 0; i < keys.length; i++) {
-                int step = p.keySize + p.keyGap;
-                fit(keys[i], p.padX + i % p.keyColumns * step, p.padY + i / p.keyColumns * step,
-                        p.keySize, p.keySize, placing);
+                fit(keys[i], p.padX + i % p.keyColumns * (p.keySize + p.keyGap),
+                        p.padY + i / p.keyColumns * (p.keyHeight + p.keyGap), p.keySize, p.keyHeight, placing);
             }
             fit(gestureHint, p.toolsX, p.toolsY + (p.toolsHeight - dp(48)) / 2,
                     p.toolsWidth, dp(48), placing);
@@ -607,7 +606,9 @@ public final class PlayView extends ScrollView {
 
         @Override protected void onDraw(Canvas canvas) {
             float width = getWidth(), height = getHeight();
-            float edge = Math.max(1f, density * 0.65f);
+            boolean smallPortrait = game.size != 9 && !surface.layout.split;
+            float stroke = Math.max(1f, density * 0.65f);
+            float edge = stroke + (smallPortrait ? dp(2) : 0);
             float radius = dp(3);
             boolean pressed = isPressed() || (isFocused() && !isInTouchMode());
             int paper = dark ? 0xff203b32 : 0xfffffef8;
@@ -617,12 +618,12 @@ public final class PlayView extends ScrollView {
             canvas.drawRoundRect(edge, edge, width - edge, height - edge, radius, radius, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setColor(pressed ? accent : dark ? 0xff486357 : 0xffd4ddd2);
-            paint.setStrokeWidth(pressed ? density * 1.25f : edge);
+            paint.setStrokeWidth(pressed ? density * 1.25f : stroke);
             canvas.drawRoundRect(edge, edge, width - edge, height - edge, radius, radius, paint);
             paint.setStyle(Paint.Style.FILL);
             paint.setTypeface(digits);
             paint.setFontFeatureSettings("'lnum' 1, 'tnum' 1");
-            paint.setTextSize(Math.min(dp(34), Math.max(dp(20), width * 0.4f)));
+            paint.setTextSize(smallPortrait ? dp(22) : Math.min(dp(34), Math.max(dp(20), width * 0.4f)));
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setColor(remaining == 0 ? muted : ink);
             canvas.drawText(LABELS[digit], width * 0.5f, height * 0.5f + paint.getTextSize() * 0.336f, paint);
@@ -630,7 +631,8 @@ public final class PlayView extends ScrollView {
             paint.setTextAlign(Paint.Align.RIGHT);
             paint.setTextSize(dp(10));
             paint.setColor(muted);
-            canvas.drawText(Integer.toString(remaining), width - dp(4), height - dp(5), paint);
+            canvas.drawText(Integer.toString(remaining), width - dp(smallPortrait ? 6 : 4),
+                    height - dp(smallPortrait ? 7 : 5), paint);
         }
     }
 }

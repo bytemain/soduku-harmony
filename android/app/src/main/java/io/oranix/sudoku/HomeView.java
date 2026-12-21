@@ -137,7 +137,8 @@ public final class HomeView extends LinearLayout {
         if (active) {
             LinearLayout summary = row();
             LinearLayout caption = column();
-            add(caption, text(t("正在进行", "Current puzzle") + " · " + boardName(game.size, game.variant), 14, muted), 0);
+            String status = game.isPractice() ? t("试验分支", "Practice") : t("正在进行", "Current puzzle");
+            add(caption, text(status + " · " + boardName(game.size, game.variant), 14, muted), 0);
             add(caption, bold(levels[game.difficulty], 26), 6);
             add(caption, text(t("进度 ", "") + game.progress() + t("%", "% solved") + "  ·  " + time(game.elapsedMillis), 14, muted), 5);
             stretch(summary, caption);
@@ -351,7 +352,7 @@ public final class HomeView extends LinearLayout {
         int solved = 0;
         for (Game game : history) {
             int i = game.libraryIndex;
-            if (game.difficulty != level || i < 0 || i >= count) continue;
+            if (game.isPractice() || game.difficulty != level || i < 0 || i >= count) continue;
             if (recent[i] == null) recent[i] = game;
             if (!complete[i] && game.complete()) {
                 solved++;
@@ -443,7 +444,8 @@ public final class HomeView extends LinearLayout {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 HistoryRow item = recycled == null ? new HistoryRow() : (HistoryRow) recycled;
                 Game g = getItem(position);
-                item.title.setText(levels[g.difficulty] + " · " + boardName(g.size, g.variant));
+                item.title.setText((g.isPractice() ? t("试验分支", "Practice") : levels[g.difficulty])
+                        + " · " + boardName(g.size, g.variant));
                 item.progress.setText(g.complete() ? t("已完成", "Solved") : t("进度 ", "") + g.progress() + t("%", "% solved"));
                 item.details.setText(time(g.elapsedMillis) + "  ·  " + t("检查点 ", "Checkpoints ") + g.steps().size()
                         + "  ·  " + t("提示 ", "Hints ") + g.hints);
@@ -486,8 +488,10 @@ public final class HomeView extends LinearLayout {
         int entries = sides.length * levels.length;
         int[] played = new int[entries], solved = new int[entries];
         long[] times = new long[entries], best = new long[entries];
-        int complete = 0;
+        int complete = 0, total = 0;
         for (Game game : history) {
+            if (game.isPractice()) continue;
+            total++;
             int type = game.variant > 0 ? game.variant + 2 : game.size == 9 ? 0 : game.size == 6 ? 1 : 2;
             int level = type * levels.length + game.difficulty;
             played[level]++;
@@ -498,12 +502,12 @@ public final class HomeView extends LinearLayout {
             times[level] += game.elapsedMillis;
         }
         LinearLayout totals = row();
-        metric(totals, String.valueOf(history.size()), t("总局数", "Played"));
+        metric(totals, String.valueOf(total), t("总局数", "Played"));
         metric(totals, String.valueOf(complete), t("已完成", "Solved"));
-        metric(totals, history.isEmpty() ? "—" : Math.round(100d * complete / history.size()) + "%",
+        metric(totals, total == 0 ? "—" : Math.round(100d * complete / total) + "%",
                 t("完成率", "Solve rate"));
         add(page, totals, 24);
-        if (history.isEmpty()) {
+        if (total == 0) {
             add(page, text(t("完成一局，就能在这里看到用时和成绩。",
                     "Finish a puzzle to see your records here."), 15, muted), 28);
         }
