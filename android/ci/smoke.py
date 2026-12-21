@@ -96,6 +96,16 @@ def exercise():
     snap('07-stats')
     tap('Settings')
     snap('08-settings')
+    tap('Preferences, .*')
+    tap('.*English')
+    tap('Dark paper')
+    tap('Done')
+    tap('首页')
+    wait('继续这一局')
+    snap('09-home-zh')
+    tap('继续这一局')
+    wait('第.*候选 3')
+    snap('10-portrait-zh')
 
 
 try:

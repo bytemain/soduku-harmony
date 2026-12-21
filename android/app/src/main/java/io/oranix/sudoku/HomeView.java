@@ -121,7 +121,7 @@ public final class HomeView extends LinearLayout {
             LinearLayout caption = column();
             add(caption, text(t("正在进行", "Current puzzle"), 14, muted), 0);
             add(caption, bold(levels[game.difficulty], 26), 6);
-            add(caption, text(t("进度 ", "") + game.progress() + t("%", "% solved") + "  ·  " + time(game.elapsed), 14, muted), 5);
+            add(caption, text(t("进度 ", "") + game.progress() + t("%", "% solved") + "  ·  " + time(game.elapsedMillis), 14, muted), 5);
             stretch(summary, caption);
             summary.addView(preview(game), dp(92), dp(92));
             add(page, summary, 30);
@@ -209,7 +209,7 @@ public final class HomeView extends LinearLayout {
                 Game g = getItem(position);
                 item.title.setText(levels[g.difficulty]);
                 item.progress.setText(g.complete() ? t("已完成", "Solved") : t("进度 ", "") + g.progress() + t("%", "% solved"));
-                item.details.setText(time(g.elapsed) + "  ·  " + t("记录点 ", "Checkpoints ") + g.steps().size()
+                item.details.setText(time(g.elapsedMillis) + "  ·  " + t("检查点 ", "Checkpoints ") + g.steps().size()
                         + "  ·  " + t("提示 ", "Hints ") + g.hints);
                 item.date.setText(date.format(new Date(g.startedAt)));
                 return item;
@@ -250,9 +250,9 @@ public final class HomeView extends LinearLayout {
             played[level]++;
             if (!game.complete()) continue;
             complete++;
-            if (solved[level] == 0 || game.elapsed < best[level]) best[level] = game.elapsed;
+            if (solved[level] == 0 || game.elapsedMillis < best[level]) best[level] = game.elapsedMillis;
             solved[level]++;
-            times[level] += game.elapsed;
+            times[level] += game.elapsedMillis;
         }
         LinearLayout totals = row();
         metric(totals, String.valueOf(history.size()), t("总局数", "Played"));
@@ -434,7 +434,8 @@ public final class HomeView extends LinearLayout {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private String t(String zh, String en) { return english ? en : zh; }
 
-    private static String time(long seconds) {
+    static String time(long millis) {
+        long seconds = millis / 1000;
         if (seconds < 3600) return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
         return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
     }

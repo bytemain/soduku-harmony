@@ -24,7 +24,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
-import java.util.Locale;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -41,7 +40,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     private int tab;
     private boolean english, dark, leftHand, coordinates, active, finished;
     private int paper, ink;
-    private long clockStart, baseSeconds;
+    private long clockStart, baseMillis;
     private String overlay = "";
     private android.app.Dialog dialog;
 
@@ -177,8 +176,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     }
 
     private String time() {
-        long seconds = game.elapsed;
-        return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
+        return HomeView.time(game.elapsedMillis);
     }
 
     private void updateHeader() {
@@ -192,23 +190,22 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (clockStart == 0 || game == null) return;
-            long millis = SystemClock.elapsedRealtime() - clockStart;
-            game.elapsed = baseSeconds + millis / 1000;
+            game.elapsedMillis = baseMillis + (SystemClock.elapsedRealtime() - clockStart);
             updateHeader();
-            ui.postDelayed(this, 1000 - millis % 1000);
+            ui.postDelayed(this, 1000 - game.elapsedMillis % 1000);
         }
     };
 
     private void startClock() {
         if (!active || game == null || game.complete() || !overlay.isEmpty() || clockStart != 0) return;
         clockStart = SystemClock.elapsedRealtime();
-        baseSeconds = game.elapsed;
+        baseMillis = game.elapsedMillis;
         tick.run();
     }
 
     private void stopClock() {
         if (clockStart == 0) return;
-        game.elapsed = baseSeconds + (SystemClock.elapsedRealtime() - clockStart) / 1000;
+        game.elapsedMillis = baseMillis + (SystemClock.elapsedRealtime() - clockStart);
         clockStart = 0;
         ui.removeCallbacks(tick);
         store.save(game);
@@ -232,9 +229,7 @@ public final class MainActivity extends Activity implements HomeView.Listener {
     }
 
     @Override public void start(int difficulty) {
-        Game fresh = Game.create(difficulty);
-        while (hasId(fresh.startedAt)) fresh.startedAt++;
-        resume(fresh);
+        resume(Game.create(difficulty));
         if (!prefs.getBoolean("guided", false)) guide();
     }
 
@@ -245,6 +240,9 @@ public final class MainActivity extends Activity implements HomeView.Listener {
 
     @Override public void resume(Game next) {
         stopClock();
+        if (!history.contains(next)) {
+            while (hasId(next.startedAt)) next.startedAt++;
+        }
         game = next;
         history.remove(next);
         history.add(0, next);
@@ -295,13 +293,11 @@ public final class MainActivity extends Activity implements HomeView.Listener {
 
     private void confirmRestart() {
         show("restart", builder().setTitle(t("重做这道题？", "Restart this puzzle?"))
-                .setMessage(t("计时和错误次数会归零，仍可从检查点找回原来的步骤。",
-                        "Time and mistakes will reset. Your previous steps remain in Checkpoints."))
+                .setMessage(t("同一道题将另开一局。原来的进度和检查点会保留在历史里。",
+                        "Start a fresh attempt. Your previous game and its checkpoints will stay in History."))
                 .setNegativeButton(t("取消", "Cancel"), null)
                 .setPositiveButton(t("重新开始", "Restart"), (d, w) -> {
-                    game.restart();
-                    store.save(game);
-                    render();
+                    resume(game.newAttempt());
                 }));
     }
 

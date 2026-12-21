@@ -17,13 +17,13 @@ public final class Game {
     private static final int DIGITS = 0x3fe; // Bit 1 through bit 9.
     private static final int NOTE_SHIFT = 4;
     private static final int CROSS_SHIFT = 14;
-    private static final int SAVE_VERSION = 1;
+    private static final int SAVE_VERSION = 2;
     private static final int MAX_LABEL = 80;
 
     public final int difficulty;
     public int selected = -1;
     public int errors, hints;
-    public long elapsed; // Seconds of active play. The UI owns the clock.
+    public long elapsedMillis;
     public long startedAt = System.currentTimeMillis();
 
     /** Branches share a parent. IDs are stable, in creation order, including after reload. */
@@ -231,11 +231,11 @@ public final class Game {
         history.set(cursor, renamed);
     }
 
-    public void restart() {
-        restore(0);
-        errors = 0;
-        hints = 0;
-        elapsed = 0;
+    /** A fresh attempt cannot reuse moves from the previous attempt with a reset clock. */
+    public Game newAttempt() {
+        Game next = new Game(difficulty, puzzle);
+        if (next.startedAt == startedAt) next.startedAt++;
+        return next;
     }
 
     // In memory each step owns one immutable board. The save stores only changes
@@ -247,7 +247,7 @@ public final class Game {
             out.writeByte(difficulty);
             out.writeUTF(puzzle);
             out.writeLong(startedAt);
-            out.writeLong(elapsed);
+            out.writeLong(elapsedMillis);
             out.writeInt(errors);
             out.writeInt(hints);
             out.writeByte(selected);
@@ -278,19 +278,21 @@ public final class Game {
         check(saved != null);
         byte[] bytes = Base64.getDecoder().decode(saved);
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
-            check(in.readUnsignedByte() == SAVE_VERSION);
+            int version = in.readUnsignedByte();
+            check(version == 1 || version == SAVE_VERSION);
             int difficulty = in.readUnsignedByte();
             String puzzle = in.readUTF();
             check(difficulty < 4 && validPuzzle(puzzle));
             Game game = new Game(difficulty, puzzle);
             game.startedAt = in.readLong();
-            game.elapsed = in.readLong();
+            game.elapsedMillis = in.readLong();
+            if (version == 1) game.elapsedMillis *= 1000;
             game.errors = in.readInt();
             game.hints = in.readInt();
             game.selected = in.readByte();
             game.cursor = in.readInt();
             int size = in.readInt();
-            check(game.startedAt >= 0 && game.elapsed >= 0 && game.errors >= 0 && game.hints >= 0);
+            check(game.startedAt >= 0 && game.elapsedMillis >= 0 && game.errors >= 0 && game.hints >= 0);
             check(game.selected >= -1 && game.selected < CELLS && game.cursor >= 0 && game.cursor < size);
             for (int id = 0; id < size; id++) {
                 int parent = in.readInt(), redo = in.readInt(), focus = in.readByte();

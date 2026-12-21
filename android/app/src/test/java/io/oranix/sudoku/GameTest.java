@@ -180,7 +180,7 @@ public class GameTest {
         int right = g.currentId();
         g.restore(left);
         g.undo();
-        g.elapsed = 177;
+        g.elapsedMillis = 177853;
         long startedAt = g.startedAt;
         g = Game.deserialize(g.serialize());
         assertEquals(fork, g.currentId());
@@ -188,19 +188,35 @@ public class GameTest {
         assertEquals(fork, g.steps().get(left).parent);
         assertEquals(fork, g.steps().get(right).parent);
         assertEquals(startedAt, g.startedAt);
-        assertEquals(177, g.elapsed);
+        assertEquals(177853, g.elapsedMillis);
         assertTrue(g.canRedo());
         g.redo();
         assertEquals(7, g.value(cell));
         g.restore(right);
         assertEquals(2, g.value(cell));
-        g.restart();
-        assertEquals(0, g.currentId());
-        assertEquals(0, g.elapsed);
-        assertEquals(0, g.value(cell));
-        assertEquals(0, g.errors);
         g.restore(left);
         assertEquals(7, g.value(cell));
+    }
+
+    @Test public void restartingIsAnIndependentAttemptAtTheSamePuzzle() {
+        Game g = Game.create(2);
+        g.elapsedMillis = 172000;
+        g.hint();
+        g.rename("First find");
+        String stored = g.serialize();
+        Game fresh = Game.deserialize(g.newAttempt().serialize());
+        assertNotEquals(g.startedAt, fresh.startedAt);
+        assertEquals(g.difficulty, fresh.difficulty);
+        assertEquals(0, fresh.elapsedMillis);
+        assertEquals(0, fresh.errors);
+        assertEquals(0, fresh.hints);
+        assertEquals(1, fresh.steps().size());
+        assertFalse(fresh.canRedo());
+        fresh.restore(g.currentId());
+        assertEquals(0, fresh.currentId());
+        for (int i = 0; i < 81; i++) assertEquals(g.steps().get(0).value(i), fresh.value(i));
+        fresh.hint();
+        assertEquals(stored, g.serialize());
     }
 
     @Test public void repeatedMistakesNeverEndPlayAndHintsCanFinishThePuzzle() {
