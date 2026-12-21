@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Not Bad Sudoku</string>
+    <color name="paper">#F8F7F1</color>
+    <color name="launcher_bg">#E8EEE6</color>
+    <style name="PaperTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorAccent">#16796F</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

@@ -1,0 +1,29 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'io.oranix.sudoku'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.oranix.sudoku'
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '0.2.0'
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir '../../entry/src/main/resources/rawfile'
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

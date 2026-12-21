@@ -2,7 +2,9 @@
 
 A feature-rich Sudoku game built for **HarmonyOS** using **ArkUI** and **ETS** (Enhanced TypeScript). Supports phones, tablets, wearables, and TVs.
 
-## Features
+The [native Android edition](android/README.md) builds independently with Android Studio or Gradle. It includes offline phone and tablet play and a compact watch interface. The sections below describe HarmonyOS.
+
+## HarmonyOS Features
 
 - **Multiple Difficulty Levels** — Easy, Medium, Hard, Expert, and Evil
 - **Variant Sudoku Modes** — Standard, Diagonal (Sudoku-X), Jigsaw, and Killer
