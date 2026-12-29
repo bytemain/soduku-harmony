@@ -7,6 +7,33 @@ import { formatStr, getLocalizedString } from '../utils/I18nHelper'
 
 const HISTORY_PAGE_SIZE: number = 30
 
+class HistoryDataSource implements IDataSource {
+  private sessions: JournalSession[] = []
+  private listeners: DataChangeListener[] = []
+
+  totalCount(): number { return this.sessions.length }
+  getData(index: number): JournalSession { return this.sessions[index] }
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener)
+  }
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener)
+  }
+
+  applyPage(entries: JournalSession[], reset: boolean): void {
+    if (reset) {
+      this.sessions = entries
+      for (const listener of this.listeners) listener.onDataReloaded()
+      return
+    }
+    for (const entry of entries) {
+      const index = this.sessions.length
+      this.sessions.push(entry)
+      for (const listener of this.listeners) listener.onDataAdd(index)
+    }
+  }
+}
+
 @Component
 export struct HistoryList {
   @Prop @Watch('refreshIfActive') active: boolean = true
@@ -14,7 +41,8 @@ export struct HistoryList {
   @Prop showBack: boolean = false
   @StorageProp('localeRevision') private localeRevision: number = 0
   @StorageProp('isDarkMode') private isDarkMode: boolean = false
-  @State private sessions: JournalSession[] = []
+  private sessions: HistoryDataSource = new HistoryDataSource()
+  @State private sessionCount: number = 0
   @State private loading: boolean = false
   @State private failed: boolean = false
   @State private hasMore: boolean = true
@@ -37,10 +65,11 @@ export struct HistoryList {
     this.loading = true
     this.failed = false
     try {
-      const offset = reset ? 0 : this.sessions.length
+      const offset = reset ? 0 : this.sessionCount
       const entries = await listSessions(getContext(this), HISTORY_PAGE_SIZE, offset)
       if (serial !== this.requestSerial) return
-      this.sessions = reset ? entries : [...this.sessions, ...entries]
+      this.sessions.applyPage(entries, reset)
+      this.sessionCount = this.sessions.totalCount()
       this.hasMore = entries.length === HISTORY_PAGE_SIZE
     } catch (_error) {
       if (serial === this.requestSerial) {
@@ -152,7 +181,7 @@ export struct HistoryList {
         .fontColor(this.getPalette().subtitleText)
         .width('100%')
         .margin({ bottom: 12 })
-      if (this.sessions.length === 0 && !this.loading && !this.failed) {
+      if (this.sessionCount === 0 && !this.loading && !this.failed) {
         Column({ space: 10 }) {
           Text($r('app.string.history_empty'))
             .fontSize(18).fontColor(this.getPalette().titleText)
@@ -163,7 +192,7 @@ export struct HistoryList {
         .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {
         List() {
-          ForEach(this.sessions, (session: JournalSession) => {
+          LazyForEach(this.sessions, (session: JournalSession) => {
             ListItem() { this.SessionRow(session) }
           }, (session: JournalSession) => session.id + ':' + session.updatedAt.toString())
           ListItem() {
